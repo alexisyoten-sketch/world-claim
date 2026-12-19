@@ -1,0 +1,9 @@
+{
+  "name": "world-claim-jeu",
+  "main": "src/worker.js",
+  "compatibility_date": "2026-12-01",
+  "assets": { "directory": "./public", "binding": "ASSETS" },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "worldclaim-db", "database_id": "e0371063-a48a-4ab7-9ed1-a0594915077f" }
+  ]
+}
