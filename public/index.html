@@ -2457,10 +2457,12 @@ function vFaction0(){let h='';const f=state.fac;
  h+=`<div class="sec"><h3>${I('people')} Recrutement</h3>${(()=>{const wait=f.lastRec?2-(day()-f.lastRec):0;return wait<=0?`<button class="btn pri wide" data-a="recruit">${I('people')} Lancer un appel au recrutement</button><div class="muted" style="margin-top:6px">Gratuit tous les 2 jours. Les réponses arrivent le lendemain.</div>`:`<div class="card" style="margin:0">Prochain appel gratuit dans <b>${wait} jour${wait>1?'s':''}</b>.</div><button class="btn wide" style="margin-top:8px" data-a="recruitgold" ${state.gold<10?'disabled':''}>${I('gold')} Relancer maintenant · 10 or</button>`})()}</div>`;
  return ['Faction',esc(f.n),h]}
 
-function vDiplo(){let h=`<div class="info">Les alliances sont libres et sans obligation. Attaque surprise permise, déclaration de guerre facultative.${state.res.nuke?' Avec la bombe, tu peux tenter la dissuasion.':''}</div>`;
+function vDiplo(){let h0='';if(MP){const inc=state.bots.filter(b=>b.real&&mpAlly.inc.includes(b.id.slice(1)));if(inc.length)h0=`<div class="sec"><h3>${I('hand')} Demandes d’alliance (${inc.length})</h3>${inc.map(b=>`<div class="card row" style="gap:10px"><span class="sw" style="background:${b.c};width:18px;height:18px"></span><div class="grow"><b>${esc(b.n)}</b><div class="muted">propose une alliance à ta faction</div></div><button class="btn sm pri" data-dip="accept:${b.id}">Accepter</button><button class="btn sm red" data-dip="refuse:${b.id}">Refuser</button></div>`).join('')}</div>`}
+ let h=h0+`<div class="info">Les alliances sont libres et sans obligation. Attaque surprise permise, déclaration de guerre facultative.${state.res.nuke?' Avec la bombe, tu peux tenter la dissuasion.':''}</div>`;
+ if(MP&&!state.bots.length)h+=`<div class="muted" style="margin-top:10px">Aucun autre joueur pour l’instant.</div>`;
  h+=state.bots.map(b=>{const r=state.rel[b.id];const n=Object.values(state.owner).filter(o=>o===b.id).length;
   return `<div class="card"><div class="row"><span class="sw" style="background:${b.c};width:18px;height:18px"></span><div class="grow"><b>${esc(b.n)}</b><div class="muted">${n} zones · impôts ${b.tax} %</div></div><span class="tag" style="color:${r==='allie'?'var(--ok)':r==='guerre'?'var(--bad)':'var(--mute)'}">${r==='allie'?'Allié':r==='guerre'?'En guerre':'Neutre'}</span></div>
-  <div class="btns" style="margin-top:8px">${r!=='allie'?`<button class="btn sm" data-dip="ally:${b.id}" ${!state.fac?'disabled':''}>Proposer une alliance</button>`:`<button class="btn sm" data-dip="break:${b.id}">Rompre</button>`}${r!=='guerre'?`<button class="btn sm" data-dip="war:${b.id}" ${!state.fac?'disabled':''}>Déclarer la guerre</button>`:`<button class="btn sm" data-dip="peace:${b.id}">Proposer la paix</button>`}${state.res.nuke?`<button class="btn sm red" data-dip="nuke:${b.id}">Dissuasion</button>`:''}<button class="btn sm" data-fly="${b.id}">${I('target')}</button></div></div>`}).join('');
+  <div class="btns" style="margin-top:8px">${r!=='allie'?(MP&&b.real&&mpAlly.out.includes(b.id.slice(1))?`<span class="tag">Proposition envoyée · en attente</span>`:MP&&b.real&&mpAlly.inc.includes(b.id.slice(1))?`<button class="btn sm pri" data-dip="accept:${b.id}">Accepter son alliance</button>`:`<button class="btn sm" data-dip="ally:${b.id}" ${!state.fac?'disabled':''}>Proposer une alliance</button>`):`<button class="btn sm" data-dip="break:${b.id}">Rompre</button>`}${r!=='guerre'?`<button class="btn sm" data-dip="war:${b.id}" ${!state.fac?'disabled':''}>Déclarer la guerre</button>`:`<button class="btn sm" data-dip="peace:${b.id}">Proposer la paix</button>`}${state.res.nuke?`<button class="btn sm red" data-dip="nuke:${b.id}">Dissuasion</button>`:''}<button class="btn sm" data-fly="${b.id}">${I('target')}</button></div></div>`}).join('');
  if(!state.fac)h=`<div class="warn">Crée ta faction pour faire de la diplomatie.</div>`+h;
  return ['Diplomatie','Alliances, guerres et traités',h]}
 
@@ -2598,6 +2600,13 @@ $('#pbody').addEventListener('click',e=>{if(e.target.closest('[data-refl]')){sta
  if(d.vote){state.fac.vote=d.vote;toast('Vote enregistré. Résultat demain.');render();return}
  if(d.fly){const z=Object.keys(state.owner).find(k=>state.owner[k]===d.fly);if(z!=null){selectZone(+z,null);flyTo(+z)}return}
  if(d.dip){const [a,id]=d.dip.split(':');const b=bot(id);
+  if(MP&&b&&b.real&&(a==='ally'||a==='break'||a==='accept'||a==='refuse')){const u=id.slice(1);
+   if(a==='ally')mpAllyPost('/api/ally/propose',u).then(j=>j&&toast(j.accepted?`${I('hand')} Alliance conclue avec <b>${esc(b.n)}</b> !`:`${I('hand')} Proposition d’alliance envoyée à <b>${esc(b.n)}</b>. Son chef doit accepter.`,'good'));
+   if(a==='break')mpAllyPost('/api/ally/break',u).then(j=>j&&(state.rel[id]='neutre',toast(`Alliance rompue avec ${esc(b.n)}.`)));
+   if(a==='accept')mpAllyPost('/api/ally/answer',u,{ok:true});
+   if(a==='refuse')mpAllyPost('/api/ally/answer',u,{ok:false}).then(j=>j&&toast(`Proposition de ${esc(b.n)} refusée.`));
+   return}
+  if(MP&&b&&b.real&&a==='peace'){state.rel[id]='neutre';toast(`Tu cesses les hostilités avec ${esc(b.n)}.`,'good');render();return}
   if(a==='ally'){const ok=state.rel[id]!=='guerre'&&Math.random()<(state.res.nuke?.85:.55);if(ok){state.rel[id]='allie';toast(`${I('hand')} ${esc(b.n)} accepte l’alliance.`,'good');news(`Alliance entre ${state.fac.n} et ${b.n}`,'Un accord sans obligation, mais un signal fort.')}else toast(`${esc(b.n)} refuse ta proposition.`,'bad')}
   if(a==='break'){state.rel[id]='neutre';toast(`Alliance rompue avec ${esc(b.n)}.`)}
   if(a==='war'){state.rel[id]='guerre';news(`${state.fac.n} déclare la guerre à ${b.n}`,'Les deux camps mobilisent leurs troupes.');toast(`Guerre déclarée à ${esc(b.n)}.`,'bad')}
@@ -2677,7 +2686,16 @@ function mpPlayerBot(p){const id=mpId(p.uid);let b=state.bots.find(x=>x.id===id)
 let mpPend=-1;
 function mpPendUpd(d){if(d.role)mpRole=d.role;modBtn();if(mpRole==='player')return;const n=d.pend|0;const b=$('#modb');if(b){let i=b.querySelector('.mpb');if(n>0){if(!i){i=document.createElement('i');i.className='mpb';b.appendChild(i)}i.textContent=n>9?'9+':n}else if(i)i.remove()}
  if(mpPend>=0&&n>mpPend)toast(`${I('shield')} <b>Modération</b> : ${n-mpPend>1?(n-mpPend)+' nouvelles images':'une nouvelle image'} à valider (photo de profil ou drapeau).`,'',null);mpPend=n}
-function mpApply(d){mpPendUpd(d);if(d.same)return;mpV=d.v;mpMe=d.me;mpRole=d.role||'player';mpPlayers={};for(const p of d.players||[]){mpPlayers[p.uid]=p;if(p.uid!==mpMe)mpPlayerBot(p)}
+let mpAlly={ok:[],inc:[],out:[]},mpAllyInit=false;
+function mpAllyUpd(d){if(!d.ally)return;const A=d.ally;const nm=u=>{const p=mpPlayers[u];return p?(p.fac||p.name||'Un joueur'):'Un joueur'};
+ if(mpAllyInit){for(const u of A.inc)if(!mpAlly.inc.includes(u))toast(`${I('hand')} <b>${esc(nm(u))}</b> te propose une alliance. Réponds dans Diplomatie.`,'good','v:diplo');
+  for(const u of A.ok)if(!mpAlly.ok.includes(u))toast(`${I('hand')} Alliance conclue avec <b>${esc(nm(u))}</b> !`,'good','v:diplo');
+  for(const u of mpAlly.ok)if(!A.ok.includes(u))toast(`L’alliance avec <b>${esc(nm(u))}</b> est rompue.`,'bad','v:diplo')}
+ mpAllyInit=true;mpAlly=A;for(const b of state.bots){if(!b.real)continue;const u=b.id.slice(1);if(A.ok.includes(u))state.rel[b.id]='allie';else if(state.rel[b.id]==='allie')state.rel[b.id]='neutre'}
+ const c=A.inc.length;const nb=document.querySelector('#nav [data-v="diplo"]');if(nb){let i=nb.querySelector('.mpb2');if(c){if(!i){i=document.createElement('i');i.className='mpb2';i.style.cssText='position:absolute;top:4px;right:10px;min-width:16px;height:16px;border-radius:8px;background:#e5484d;color:#fff;font:800 10px/16px Sora,sans-serif;font-style:normal;text-align:center';nb.style.position='relative';nb.appendChild(i)}i.textContent=c}else if(i)i.remove()}
+ if(view==='diplo'){lastHTML='';render()}}
+async function mpAllyPost(u,uid,extra){try{const r=await fetch(u,{method:'POST',headers:authHdr(),body:JSON.stringify(Object.assign({uid},extra||{}))});const j=await r.json().catch(()=>({}));if(!r.ok){toast(j.error||'Action impossible.','bad');return null}mpV=-1;await mpSync();return j}catch(e){toast('Connexion perdue.','bad');return null}}
+function mpApply(d){mpPendUpd(d);if(d.same){mpAllyUpd(d);return}if(d.same)return;mpV=d.v;mpMe=d.me;mpRole=d.role||'player';mpPlayers={};for(const p of d.players||[]){mpPlayers[p.uid]=p;if(p.uid!==mpMe)mpPlayerBot(p)}
  state.bots=state.bots.filter(b=>b.real&&mpPlayers[b.id.slice(1)]);
  const srv={};for(const [z,uid,g] of d.zones||[])srv[z]={uid,g};mpServer=srv;
  let ch=false;
@@ -2685,7 +2703,7 @@ function mpApply(d){mpPendUpd(d);if(d.same)return;mpV=d.v;mpMe=d.me;mpRole=d.rol
   if(o==='P'){if(s&&s.uid!==mpMe){const p=mpPlayers[s.uid];state.owner[z]=mpId(s.uid);state.gar[z]=s.g;ch=true;if(z===state.home)toast(`${I('swords')} <b>${esc(p?p.fac||p.name:'Un joueur')}</b> a pris ta ville !`,'bad');else toast(`${I('swords')} Tu as perdu <b>${esc(Z[z].n)}</b>.`,'bad')}}
   else if(!s){delete state.owner[z];ch=true}}
  for(const k in srv){const z=+k,s=srv[k];if(s.uid===mpMe){if(state.owner[z]!=='P'){state.owner[z]='P';if(state.gar[z]==null)state.gar[z]=s.g;ch=true}}else{const id=mpId(s.uid);if(state.owner[z]!==id){state.owner[z]=id;ch=true}state.gar[z]=s.g}}
- mpPrevP=new Set(myZones());if(ch){dirty=true;scT=null;lastHTML='';if(view)render()}modBtn()}
+ mpPrevP=new Set(myZones());if(ch){dirty=true;scT=null;lastHTML='';if(view)render()}modBtn();mpAllyUpd(d)}
 async function mpSync(){if(!mpOn||mpBusy||!authTok)return;mpBusy=true;try{
   const cur=new Set(myZones());const claims=[],release=[];
   for(const z of cur){const s=mpServer[z];if(!s||s.uid!==mpMe)claims.push({z,g:state.gar[z]|0,how:z===state.home&&!s?'settle':'capture'})}

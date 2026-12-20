@@ -37,13 +37,14 @@ async function ensureSchema(db) {
     db.prepare(`CREATE TABLE IF NOT EXISTS cands (id INTEGER PRIMARY KEY AUTOINCREMENT, chief TEXT, post TEXT, uid TEXT, t0 INTEGER, t1 INTEGER, status TEXT)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS refcodes (code TEXT PRIMARY KEY, uid TEXT UNIQUE NOT NULL)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS referrals (uid TEXT PRIMARY KEY, parrain TEXT NOT NULL, t INTEGER, cl TEXT)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS alliances (a TEXT NOT NULL, b TEXT NOT NULL, status TEXT NOT NULL, t INTEGER, PRIMARY KEY (a, b))`),
     db.prepare(`CREATE TABLE IF NOT EXISTS cvotes (cid INTEGER, uid TEXT, yes INTEGER, PRIMARY KEY (cid, uid))`),
   ]);
   const ep = await db.prepare(`SELECT v FROM world_meta WHERE k = 'epoch'`).first();
   if (!ep || ep.v < WORLD_EPOCH) {
     await db.batch([
       db.prepare(`DELETE FROM zones`), db.prepare(`DELETE FROM chat`), db.prepare(`DELETE FROM members`),
-      db.prepare(`DELETE FROM ministers`), db.prepare(`DELETE FROM cands`), db.prepare(`DELETE FROM cvotes`),
+      db.prepare(`DELETE FROM ministers`), db.prepare(`DELETE FROM cands`), db.prepare(`DELETE FROM cvotes`), db.prepare(`DELETE FROM alliances`),
       db.prepare(`UPDATE players SET fac = '', home = NULL, lvl = 1`), db.prepare(`UPDATE users SET save = NULL, save_at = NULL`),
       db.prepare(`INSERT INTO world_meta (k, v) VALUES ('epoch', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v`).bind(WORLD_EPOCH),
       db.prepare(`INSERT INTO world_meta (k, v) VALUES ('v', 1) ON CONFLICT(k) DO UPDATE SET v = v + 1`),
@@ -145,6 +146,34 @@ async function handleApi(req, env, url, deps = {}) {
   const isMod = isAdmin || !!(await db.prepare(`SELECT 1 FROM mods WHERE email = ?`).bind((user.email || '').toLowerCase()).first());
   const bump = () => db.prepare(`INSERT INTO world_meta (k, v) VALUES ('v', 1) ON CONFLICT(k) DO UPDATE SET v = v + 1`).run();
   const ver = async () => ((await db.prepare(`SELECT v FROM world_meta WHERE k = 'v'`).first()) || { v: 0 }).v;
+  if (path.startsWith('/api/ally') && req.method === 'POST') {
+    if (user.banned) return json({ user: publicUser(user) }, 403);
+    const b = await req.json().catch(() => ({}));
+    const other = String(b.uid || '');
+    const isChief = async (u) => { const r = await db.prepare(`SELECT fac FROM players WHERE uid = ?`).bind(u).first(); return !!(r && r.fac); };
+    if (!other || other === user.id) return json({ error: 'Joueur invalide.' }, 400);
+    const row = await db.prepare(`SELECT * FROM alliances WHERE (a = ? AND b = ?) OR (a = ? AND b = ?)`).bind(user.id, other, other, user.id).first();
+    if (path === '/api/ally/propose') {
+      if (!(await isChief(user.id))) return json({ error: 'Seul un chef de faction peut proposer une alliance.' }, 400);
+      if (!(await isChief(other))) return json({ error: 'Ce joueur n’est pas chef d’une faction.' }, 400);
+      if (row && row.status === 'ok') return json({ error: 'Vous êtes déjà alliés.' }, 400);
+      if (row && row.a === other) { await db.prepare(`UPDATE alliances SET status = 'ok', t = ? WHERE a = ? AND b = ?`).bind(now, other, user.id).run(); return json({ ok: true, accepted: true }); }
+      if (row) return json({ error: 'Proposition déjà envoyée : en attente de réponse.' }, 400);
+      await db.prepare(`INSERT INTO alliances (a, b, status, t) VALUES (?, ?, 'pending', ?)`).bind(user.id, other, now).run();
+      return json({ ok: true });
+    }
+    if (path === '/api/ally/answer') {
+      if (!row || row.status !== 'pending' || row.b !== user.id) return json({ error: 'Aucune proposition en attente.' }, 404);
+      if (b.ok) await db.prepare(`UPDATE alliances SET status = 'ok', t = ? WHERE a = ? AND b = ?`).bind(now, other, user.id).run();
+      else await db.prepare(`DELETE FROM alliances WHERE a = ? AND b = ?`).bind(other, user.id).run();
+      return json({ ok: true });
+    }
+    if (path === '/api/ally/break') {
+      await db.prepare(`DELETE FROM alliances WHERE (a = ? AND b = ?) OR (a = ? AND b = ?)`).bind(user.id, other, other, user.id).run();
+      return json({ ok: true });
+    }
+  }
+
   if (path.startsWith('/api/ref')) {
     if (user.banned) return json({ user: publicUser(user) }, 403);
     const RW = { join: 0, l5: 5, l10: 10 };
@@ -283,11 +312,14 @@ async function handleApi(req, env, url, deps = {}) {
     const v = await ver();
     const since = Number(url.searchParams.get('v') || -1);
     const role = isAdmin ? 'admin' : isMod ? 'mod' : 'player';
+    const al = (await db.prepare(`SELECT a, b, status FROM alliances WHERE a = ? OR b = ?`).bind(user.id, user.id).all()).results || [];
+    const ally = { ok: [], inc: [], out: [] };
+    for (const r of al) { const o = r.a === user.id ? r.b : r.a; if (r.status === 'ok') ally.ok.push(o); else if (r.b === user.id) ally.inc.push(o); else ally.out.push(o); }
     const pend = isMod ? (((await db.prepare(`SELECT COUNT(*) n FROM media WHERE status = 'pending'`).first()) || {}).n || 0) : 0;
-    if (since === v) return json({ v, same: true, me: user.id, role, pend });
+    if (since === v) return json({ v, same: true, me: user.id, role, pend, ally });
     const zs = (await db.prepare(`SELECT z, uid, g FROM zones`).all()).results || [];
     const ps = (await db.prepare(`SELECT uid, name, fac, color, lvl, home, img, flag, seen FROM players`).all()).results || [];
-    return json({ v, me: user.id, role, pend, zones: zs.map(r => [r.z, r.uid, r.g]), players: ps });
+    return json({ v, me: user.id, role, pend, ally, zones: zs.map(r => [r.z, r.uid, r.g]), players: ps });
   }
 
   if (path === '/api/world/sync' && req.method === 'POST') {
