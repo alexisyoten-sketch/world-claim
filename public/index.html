@@ -975,7 +975,9 @@ function draw(){
  const inView=i=>{const b=bbox[i];return !(b[1][0]<vx0||b[0][0]>vx1||b[1][1]<vy0||b[0][1]>vy1)};
  // ownership
  const flagOn=state.fac&&state.fac.fillFlag&&flagImg();
- for(const key in state.owner){const i=+key;if(!inView(i))continue;if(flagOn&&state.owner[key]==='P')continue;const c=ownerColor(state.owner[key]);ctx.fillStyle=c;ctx.fill(paths[i])}
+ const FO={};if(MP)for(const b of state.bots)if(b.real&&b.fill&&b.img){const im=botFlagImg(b);if(im)FO[b.id]=im}
+ for(const key in state.owner){const i=+key;if(!inView(i))continue;if(flagOn&&state.owner[key]==='P')continue;if(FO[state.owner[key]])continue;const c=ownerColor(state.owner[key]);ctx.fillStyle=c;ctx.fill(paths[i])}
+ for(const o in FO){const zs=Object.keys(state.owner).filter(k=>state.owner[k]===o).map(Number);if(!zs.length)continue;const u=new Path2D();for(const i of zs)u.addPath(paths[i]);const im=FO[o];let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;for(const i of zs){const b=bbox[i];x0=Math.min(x0,b[0][0]);y0=Math.min(y0,b[0][1]);x1=Math.max(x1,b[1][0]);y1=Math.max(y1,b[1][1])}const w=x1-x0,h=y1-y0,s=Math.max(w/im.width,h/im.height);ctx.save();ctx.clip(u);ctx.fillStyle=ownerColor(o);ctx.fill(u);ctx.drawImage(im,x0+(w-im.width*s)/2,y0+(h-im.height*s)/2,im.width*s,im.height*s);ctx.restore()}
  if(flagOn){const zs=myZones();if(zs.length){const u=new Path2D();for(const i of zs)u.addPath(paths[i]);const R=flagRect(flagOn);ctx.save();ctx.clip(u);ctx.globalAlpha=1;ctx.drawImage(flagOn,R[0],R[1],R[2],R[3]);ctx.restore();ctx.globalAlpha=1}}
  ctx.globalAlpha=1;
  ctx.setTransform(dpr*k,0,0,dpr*k,dpr*tr.x,dpr*tr.y);
@@ -1661,6 +1663,7 @@ $('#sres').onclick=e=>{const b=e.target.closest('button');if(!b)return;if(b.data
 $('#sq').addEventListener('keydown',e=>{if(e.key==='Enter'){const b=$('#sres button');if(b)b.click()}if(e.key==='Escape'){$('#sres').hidden=true}});
 
 /* ---------- panel rendering ---------- */
+const BFI={};function botFlagImg(b){let e=BFI[b.id];if(!e||e.src!==b.img){e=BFI[b.id]={src:b.img,im:new Image(),ok:false};e.im.onload=()=>{e.ok=true;dirty=true;scT=null};e.im.src=b.img}return e.ok?e.im:null}
 let _fb=null;function flagImg(){const u=state.fac&&(state.fac.imgBig||state.fac.img);if(!u)return null;if(!_fb||_fb.src!==u){_fb=new Image();_fb.onload=()=>{dirty=true};_fb.src=u}return _fb.complete&&_fb.naturalWidth?_fb:null}
 let _fi=null;function facImg(){const u=state.fac&&state.fac.img;if(!u)return null;if(!_fi||_fi.src!==u){_fi=new Image();_fi.onload=()=>{dirty=true};_fi.src=u}return _fi.complete&&_fi.naturalWidth?_fi:null}
 const emb=(f,sz)=>`<span class="emb" style="width:${sz}px;height:${sz}px;background:${f.c}">${f.img?`<img src="${esc(f.img)}" alt="">`:''}</span>`;
@@ -1683,7 +1686,7 @@ function cropEmblem(src){const im=new Image();im.onload=()=>{const S=600;const b
  $('#crz').oninput=e=>{z=+e.target.value;draw2()};
  $('#crx').onclick=()=>{$('#modal').hidden=true};
  $('#crok').onclick=()=>{const c=document.createElement('canvas');c.width=c.height=160;paint(c.getContext('2d'),160);state.fac.pend=c.toDataURL('image/jpeg',.88);{const c2=document.createElement('canvas');c2.width=c2.height=512;paint(c2.getContext('2d'),512);state.fac.pendBig=c2.toDataURL('image/jpeg',.85)}state.fac.pendAt=Date.now();$('#modal').hidden=true;lastHTML='';toast('Image envoyée à la modération. Elle apparaîtra une fois validée.');render()}};im.src=src}
-function modCheck(){for(const n of state.news)if(n.img&&!n.imgOk&&Date.now()-(n.imgAt||0)>6000){n.imgOk=1;lastHTML='';toast(`${I('shield')} Image de ton article validée par la modération.`,'good');if(view==='press')render()}const f=state.fac;if(f&&f.pend&&Date.now()-f.pendAt>6000){if(f.img){proposeSym('flag',{s:f.pend,b:f.pendBig||f.pend},'Toi');f.pend=null;f.pendBig=null;toast(`${I('shield')} Image validée par la modération et soumise au vote du Parlement.`,'good')}else{f.img=f.pend;f.imgBig=f.pendBig||f.pend;f.pend=null;f.pendBig=null;dirty=true;toast(`${I('shield')} Image validée par la modération : elle est maintenant visible sur la carte.`,'good')}if(view==='faction')render()}}
+function modCheck(){for(const n of state.news)if(n.img&&!n.imgOk&&Date.now()-(n.imgAt||0)>6000){n.imgOk=1;lastHTML='';toast(`${I('shield')} Image de ton article validée par la modération.`,'good');if(view==='press')render()}const f=state.fac;if(!MP&&f&&f.pend&&Date.now()-f.pendAt>6000){if(f.img){proposeSym('flag',{s:f.pend,b:f.pendBig||f.pend},'Toi');f.pend=null;f.pendBig=null;toast(`${I('shield')} Image validée par la modération et soumise au vote du Parlement.`,'good')}else{f.img=f.pend;f.imgBig=f.pendBig||f.pend;f.pend=null;f.pendBig=null;dirty=true;toast(`${I('shield')} Image validée par la modération : elle est maintenant visible sur la carte.`,'good')}if(view==='faction')render()}}
 const MIN={eco:'Économie',def:'Défense',int:'Intérieur',ext:'Affaires étrangères'};
 const LAWS=[
  {id:'agri',m:'eco',n:'Prime agricole',d:'Les champs produisent 25 % de blé en plus.'},
@@ -1723,9 +1726,9 @@ function tally(p){return {y:(p.y||0)+(p.my==='y'?1:0),n:(p.n||0)+(p.my==='n'?1:0
 function majority(p){return Math.floor(p.V/2)+1}
 function decided(p){const t=tally(p);const M=majority(p);if(t.y>=M)return 'y';if(t.n>=M)return 'n';return null}
 function castVotes(p,upto){const tgt=Math.min(p.V,upto);while((p.y||0)+(p.n||0)+(p.a||0)<tgt){const r=Math.random();if(r<.15)p.a=(p.a||0)+1;else if(Math.random()<(p.bias||.55))p.y=(p.y||0)+1;else p.n=(p.n||0)+1}}
-function govTick(){const f=state.fac;if(!f||MP)return;const g=gov();
- for(const p of g.props){if(p.V==null){p.V=Math.max(6,(f.mem||1)+3*myZones().length+4);p.y=p.y||0;p.n=p.n||0;p.a=p.a||0}if(p.t1-p.t0!==VOTE_H){p.t1=p.t0+VOTE_H;p.V=eligible()}castVotes(p,Math.floor((p.V-1)*clamp((state.t-p.t0)/(VOTE_H*.85),0,1)))}
- if(state.t>=g.next){g.next=state.t+ri(2,5);if(g.props.length<1){const free=LAWS.filter(l=>!g.laws[l.id]&&!g.props.some(p=>p.law===l.id)&&!(l.tax&&state.tax===l.tax));const act=Object.keys(g.laws).filter(id=>!g.props.some(p=>p.law===id));
+function govTick(){const f=state.fac;if(!f)return;const g=gov();
+ for(const p of g.props){if(MP){p.V=1;p.y=p.y||0;p.n=p.n||0;p.a=p.a||0;continue}if(p.V==null){p.V=Math.max(6,(f.mem||1)+3*myZones().length+4);p.y=p.y||0;p.n=p.n||0;p.a=p.a||0}if(p.t1-p.t0!==VOTE_H){p.t1=p.t0+VOTE_H;p.V=eligible()}castVotes(p,Math.floor((p.V-1)*clamp((state.t-p.t0)/(VOTE_H*.85),0,1)))}
+ if(!MP&&state.t>=g.next){g.next=state.t+ri(2,5);if(g.props.length<1){const free=LAWS.filter(l=>!g.laws[l.id]&&!g.props.some(p=>p.law===l.id)&&!(l.tax&&state.tax===l.tax));const act=Object.keys(g.laws).filter(id=>!g.props.some(p=>p.law===id));
   let id,rep=false;
   if(state.res.nuke>0&&!f.fallen&&Math.random()<.3){const en=Object.keys(state.owner).map(Number).filter(z=>{const o=state.owner[z];return o&&o!=='P'&&state.rel[o]==='guerre'&&isOpen(z)});if(en.length){const z=pick(en);const L={id:'nk'+(state.nid++),m:'def',n:`Lancer la bombe nucléaire sur ${Z[z].n}`,d:`Le ministre de la Défense veut frapper ${Z[z].n} (${ownerName(state.owner[z])}). Si le vote passe, la bombe part aussitôt.`,custom:true,nuke:z};g.custom[L.id]=L;LAW[L.id]=L;id=L.id}}
   if(!id&&Math.random()<.35){const m=pick(Object.keys(MIN));const [n,d]=pick(IDEAS[m]);if(!Object.values(g.custom).some(c=>c.n===n)){const L={id:'idea'+(state.nid++),m,n,d,custom:true};g.custom[L.id]=L;LAW[L.id]=L;id=L.id}}if(!id){if(act.length&&Math.random()<.25){id=pick(act);rep=true}else if(free.length)id=pick(free).id}
@@ -2682,7 +2685,7 @@ window.claude?.hot?.snapshot?.(()=>state);
 const MP=AUTH_ON;let mpOn=false,mpV=-1,mpMe=null,mpRole='player',mpServer={},mpPrevP=null,mpChatAfter=0,mpBusy=false,mpPlayers={},mpImgSent={};
 const mpId=uid=>'u'+uid;
 function mpPlayerBot(p){const id=mpId(p.uid);let b=state.bots.find(x=>x.id===id);if(!b){b={id,real:1,money:0,s:0,tax:0,lastCq:0};state.bots.push(b);state.rel[id]=state.rel[id]||'neutre'}
- b.n=p.fac||p.name||'Joueur';b.c=p.color||'#8e9aad';b.img=p.flag||null;b.lead=p.name||'Joueur';b.pimg=p.img||null;b.mem=1;b.lvl=p.lvl||1;return b}
+ b.n=p.fac||p.name||'Joueur';b.c=p.color||'#8e9aad';b.img=p.flag||null;b.fill=!!p.fill;b.lead=p.name||'Joueur';b.pimg=p.img||null;b.mem=1;b.lvl=p.lvl||1;return b}
 let mpPend=-1;
 function mpPendUpd(d){if(d.role)mpRole=d.role;modBtn();if(mpRole==='player')return;const n=d.pend|0;const b=$('#modb');if(b){let i=b.querySelector('.mpb');if(n>0){if(!i){i=document.createElement('i');i.className='mpb';b.appendChild(i)}i.textContent=n>9?'9+':n}else if(i)i.remove()}
  if(mpPend>=0&&n>mpPend)toast(`${I('shield')} <b>Modération</b> : ${n-mpPend>1?(n-mpPend)+' nouvelles images':'une nouvelle image'} à valider (photo de profil ou drapeau).`,'',null);mpPend=n}
@@ -2711,14 +2714,14 @@ function mpApply(d){mpPendUpd(d);if(d.same){mpAllyUpd(d);mpMoves(d);return}if(d.
   if(o==='P'){if(s&&s.uid!==mpMe){const p=mpPlayers[s.uid];state.owner[z]=mpId(s.uid);state.gar[z]=s.g;ch=true;if(z===state.home)toast(`${I('swords')} <b>${esc(p?p.fac||p.name:'Un joueur')}</b> a pris ta ville !`,'bad');else toast(`${I('swords')} Tu as perdu <b>${esc(Z[z].n)}</b>.`,'bad')}}
   else if(!s){delete state.owner[z];ch=true}}
  for(const k in srv){const z=+k,s=srv[k];if(s.uid===mpMe){if(state.owner[z]!=='P'){state.owner[z]='P';if(state.gar[z]==null)state.gar[z]=s.g;ch=true}}else{const id=mpId(s.uid);if(state.owner[z]!==id){state.owner[z]=id;ch=true}state.gar[z]=s.g}}
- mpPrevP=new Set(myZones());if(ch){dirty=true;scT=null;lastHTML='';if(view)render()}modBtn();mpAllyUpd(d);mpMoves(d)}
+ mpPrevP=new Set(myZones());if(ch){dirty=true;scT=null;lastHTML='';if(view)render()}modBtn();mpAllyUpd(d);mpMoves(d);mpOwnFlag()}
 async function mpSync(){if(!mpOn||mpBusy||!authTok)return;mpBusy=true;try{
   const cur=new Set(myZones());const claims=[],release=[];
   for(const z of cur){const s=mpServer[z];if(!s||s.uid!==mpMe)claims.push({z,g:state.gar[z]|0,how:z===state.home&&!s?'settle':'capture'})}
   if(mpPrevP)for(const z of mpPrevP)if(!cur.has(z)&&mpServer[z]&&mpServer[z].uid===mpMe)release.push(z);
   const gar={};for(const z of cur)gar[z]=state.gar[z]|0;
   const now=Date.now(),sp=state.speed||1;const mvs=state.mv.filter(m=>m.own==='P'&&!m.remote&&m.t1>state.t).map(m=>({id:m.id,from:m.from,to:m.to,mode:m.mode,kind:m.kind,s:m.s,tk:m.tk,av:m.av,r0:Math.round(now+(m.t0-state.t)*3600000/sp),r1:Math.round(now+(m.t1-state.t)*3600000/sp)}));
-  const pf=state.profile||{};const prof={name:pf.name||'',fac:state.fac?state.fac.n:'',color:state.fac?state.fac.c:'#8e9aad',lvl:level(),home:state.home};
+  const pf=state.profile||{};const prof={name:pf.name||'',fac:state.fac?state.fac.n:'',color:state.fac?state.fac.c:'#8e9aad',lvl:level(),home:state.home,fill:!!(state.fac&&state.fac.fillFlag)};
   const r=await fetch('/api/world/sync',{method:'POST',headers:authHdr(),body:JSON.stringify({prof,claims,release,gar,mv:mvs})});
   if(r.ok){const d=await r.json();for(const z of d.conflicts||[]){if(z===state.home){toast('Cette ville vient d’être prise par un autre joueur. Choisis-en une autre.','bad');state.home=null}delete state.owner[z]}}
   else if(r.status===403){const d=await r.json().catch(()=>({}));bannedScreen(d.user);mpOn=false;return}
@@ -2728,11 +2731,16 @@ async function mpChat(){if(!mpOn||!authTok||!mpMe)return;try{const r=await fetch
  for(const m of d.msgs||[]){mpChatAfter=Math.max(mpChatAfter,m.id);const mine=m.uid===mpMe;const a=state.chat.monde;if(a.some(x=>x.sid===m.id))continue;a.push({id:state.nid++,sid:m.id,w:mine?'Toi':m.name,x:m.txt,t:state.t,real:1});if(a.length>120)a.shift();if(!mine&&view!=='chat')unread++}
  if(view==='chat'&&(d.msgs||[]).length){lastHTML='';render()}else hud()}catch(e){}}
 async function mpSend(txt){try{const r=await fetch('/api/chat',{method:'POST',headers:authHdr(),body:JSON.stringify({txt})});if(!r.ok){const d=await r.json().catch(()=>({}));toast(d.error||'Message non envoyé.','bad')}else mpChat()}catch(e){toast('Message non envoyé.','bad')}}
-async function mpMedia(){const pf=state.profile||{};const send=async(kind,data)=>{if(!data||mpImgSent[kind]===data)return;if(data.length>380000)return;mpImgSent[kind]=data;try{localStorage.setItem('wc-img-'+kind,String(data.length)+data.slice(-40))}catch(e){}
-  await fetch('/api/media',{method:'POST',headers:authHdr(),body:JSON.stringify({kind,data})});toast(`${I('eye')} ${kind==='flag'?'Ton drapeau':'Ta photo de profil'} est envoyé${kind==='flag'?'':'e'} à la modération. Les autres joueurs le verront une fois validé.`)};
+function shrinkImg(d,mx){return new Promise(res=>{const im=new Image();im.onload=()=>{const s=Math.min(1,mx/Math.max(im.width,im.height));const c=document.createElement('canvas');c.width=Math.max(1,Math.round(im.width*s));c.height=Math.max(1,Math.round(im.height*s));c.getContext('2d').drawImage(im,0,0,c.width,c.height);res(c.toDataURL('image/png'))};im.onerror=()=>res(null);im.src=d})}
+let mpMineT=0;
+async function mpMedia(){const pf=state.profile||{};const send=async(kind,data)=>{if(!data||mpImgSent[kind]===data)return;mpImgSent[kind]=data;try{localStorage.setItem('wc-img-'+kind,String(data.length)+data.slice(-40))}catch(e){}
+  let up=data;if(up.length>380000)up=await shrinkImg(up,320);if(up&&up.length>380000)up=await shrinkImg(up,200);if(!up)return;if(kind==='flag'&&state.fac)state.fac.pendSent=up;
+  const r=await fetch('/api/media',{method:'POST',headers:authHdr(),body:JSON.stringify({kind,data:up})});if(!r.ok){const j=await r.json().catch(()=>({}));toast(j.error||'Image refusée par le serveur.','bad');return}toast(`${I('eye')} ${kind==='flag'?'Ton drapeau':'Ta photo de profil'} est envoyé${kind==='flag'?'':'e'} à la modération. Les autres joueurs le verront une fois validé.`)};
  const sig=(k,d)=>{try{return localStorage.getItem('wc-img-'+k)===String(d.length)+d.slice(-40)}catch(e){return false}};
  if(pf.img&&!sig('avatar',pf.img))await send('avatar',pf.img);else if(pf.img)mpImgSent.avatar=pf.img;
- const fl=state.fac&&state.fac.img;if(fl&&!sig('flag',fl))await send('flag',fl);else if(fl)mpImgSent.flag=fl}
+ const F=state.fac;const fl=F&&(F.pend||F.img);if(fl&&!sig('flag',fl))await send('flag',fl);else if(fl)mpImgSent.flag=fl;
+ if(F&&F.pend&&Date.now()-mpMineT>15000){mpMineT=Date.now();try{const r=await fetch('/api/media/mine',{headers:authHdr()});const j=await r.json();const last=(j.items||[]).find(x=>x.kind==='flag');if(last&&last.status==='rejected'){F.pend=null;F.pendBig=null;F.pendSent=null;toast(`${I('shield')} Ton drapeau a été refusé par la modération. Choisis une autre image.`,'bad','v:faction');lastHTML='';if(view==='faction')render()}}catch(e){}}}
+function mpOwnFlag(){const me=mpPlayers[mpMe];const F=state.fac;if(!me||!F||!me.flag)return;if(F.pend&&(me.flag===F.pendSent||me.flag===F.pend)){F.img=F.pend;F.imgBig=F.pendBig||F.pend;F.pend=null;F.pendBig=null;F.pendSent=null;dirty=true;scT=null;_fb=null;lastHTML='';toast(`${I('shield')} Ton drapeau a été validé par la modération : il est visible sur la carte pour tout le monde.`,'good','v:faction');if(view==='faction')render()}}
 function mpStart(){if(mpOn||!MP)return;mpOn=true;state.bots=state.bots.filter(b=>b.real);for(const k in state.chat)state.chat[k]=(state.chat[k]||[]).filter(m=>m.real);state.chat.monde=state.chat.monde||[];state.dm={};state.news=(state.news||[]).filter(n=>n.a==='Toi');state.battles=(state.battles||[]).filter(B=>B.a0==='P'||B.d0==='P');state.mv=state.mv.filter(m=>m.own==='P');
  for(const k of Object.keys(state.owner))if(state.owner[k]!=='P')delete state.owner[k];dirty=true;scT=null;
  mpSync();mpChat();setInterval(mpSync,4000);setInterval(mpChat,4000);setTimeout(async()=>{await mpRefLoad();if(pendingRef&&!state.refUsed)mpRefUse(pendingRef,true)},2500);setInterval(mpRefLoad,60000)}
