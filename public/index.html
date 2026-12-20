@@ -920,6 +920,7 @@ const cv=$('#map'),ctx=cv.getContext('2d');
 let dpr=1,Wd=0,Ht=0,tr=d3.zoomIdentity,fitK=1;
 const proj=d3.geoMercator().scale(1000/(2*Math.PI)).translate([500,500]).precision(.2);
 let FB_OBJ=null,FB_IDX=null,FB_GP=null,FB_KEY='',FB_P=null;
+let AB_KEY='',AB_P=null;function allyBorders(){if(!FB_OBJ)return null;const al=Object.keys(state.rel||{}).filter(k=>state.rel[k]==='allie');if(!al.length)return null;let key=al.join(',')+'|';for(const k in state.owner)key+=k+':'+state.owner[k]+',';if(key===AB_KEY)return AB_P;AB_KEY=key;const S=new Set(al);const isA=g=>{const o=state.owner[FB_IDX.get(g)];return !!o&&S.has(o)};const ow=g=>state.owner[FB_IDX.get(g)]||'';AB_P=new Path2D();FB_GP.context(AB_P)(topojson.mesh(W.topo,FB_OBJ,(a,b)=>a===b?isA(a):(isA(a)||isA(b))&&ow(a)!==ow(b)));return AB_P}
 function facBorders(){if(!FB_OBJ)return null;let key='';for(const k in state.owner)key+=k+':'+state.owner[k]+',';if(key===FB_KEY)return FB_P;FB_KEY=key;const ow=g=>state.owner[FB_IDX.get(g)]||'';FB_P=new Path2D();FB_GP.context(FB_P)(topojson.mesh(W.topo,FB_OBJ,(a,b)=>a!==b&&ow(a)!==ow(b)&&(ow(a)||ow(b))));return FB_P}
 let lockP=null,lockPins=[],paths=[],bbox=[],landH,landT,landAll,terS,terM,terT,lakes,roads,mInner,mCountry,mCoast,cityXY=[],zoneXY=[];
 const hitCtx=document.createElement('canvas').getContext('2d');
@@ -986,6 +987,7 @@ function draw(){
  // contamination
  for(const key in state.contam){const i=+key;if(!contaminated(i)||!inView(i))continue;const hpt=hatch();hpt.setTransform&&hpt.setTransform(new DOMMatrix().scale(1/k));ctx.fillStyle=hpt;ctx.globalAlpha=.75;ctx.fill(paths[i]);ctx.globalAlpha=1}
  for(const key in state.owner){const i=+key;if(!inView(i))continue;ctx.strokeStyle=ownerColor(state.owner[key]);ctx.lineWidth=(state.owner[key]==='P'?2.2:1.4)/k;ctx.stroke(paths[i])}
+ {const A2=allyBorders();if(A2){ctx.lineJoin='round';ctx.lineCap='round';ctx.strokeStyle='rgba(4,30,14,.9)';ctx.lineWidth=7/k;ctx.stroke(A2);ctx.strokeStyle='#3ddc84';ctx.lineWidth=4/k;ctx.stroke(A2)}}
  if(sel!=null){ctx.strokeStyle='#1b1f17';ctx.lineWidth=4/k;ctx.stroke(paths[sel]);ctx.strokeStyle='#f0c46a';ctx.lineWidth=2/k;ctx.stroke(paths[sel])}
  if(state.trip){const t=state.trip;const a=zoneXY[t.from],b=zoneXY[t.to];const p=clamp((state.t-t.t0)/(t.t1-t.t0),0,1);const mx=(a[0]+b[0])/2,my=(a[1]+b[1])/2-Math.hypot(b[0]-a[0],b[1]-a[1])*.25;ctx.setLineDash([3/k,4/k]);ctx.strokeStyle='#f3e6d8';ctx.lineWidth=1.6/k;ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.quadraticCurveTo(mx,my,b[0],b[1]);ctx.stroke();ctx.setLineDash([]);const q=1-p,x=q*q*a[0]+2*q*p*mx+p*p*b[0],y=q*q*a[1]+2*q*p*my+p*p*b[1];{const dx=2*q*(mx-a[0])+2*p*(b[0]-mx),dy=2*q*(my-a[1])+2*p*(b[1]-my);drawUnit({mode:'avion',s:0,own:'P'},x*k+tr.x,y*k+tr.y,Math.atan2(dy,dx),'#f3e6d8',k,true)}}
  ctx.globalAlpha=iconA;
