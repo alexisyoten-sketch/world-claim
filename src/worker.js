@@ -349,6 +349,16 @@ async function handleApi(req, env, url, deps = {}) {
         await db.prepare(`UPDATE cands SET status = ? WHERE id = ?`).bind(won ? 'won' : 'lost', c.id).run();
       }
     };
+    if (path === '/api/fac/info' && req.method === 'GET') {
+      const chief = String(url.searchParams.get('chief') || '');
+      const c = await db.prepare(`SELECT name, fac FROM players WHERE uid = ?`).bind(chief).first();
+      if (!c || !c.fac) return json({ fac: null });
+      await resolve(chief);
+      const n = ((await db.prepare(`SELECT COUNT(*) n FROM members WHERE chief = ?`).bind(chief).first()) || {}).n || 0;
+      const mins = (await db.prepare(`SELECT m.post, p.name FROM ministers m LEFT JOIN players p ON p.uid = m.uid WHERE m.chief = ?`).bind(chief).all()).results || [];
+      const ministers = {}; for (const m of mins) ministers[m.post] = m.name || 'Joueur';
+      return json({ fac: c.fac, chiefName: c.name, members: n + 1, ministers });
+    }
     if (path === '/api/fac' && req.method === 'GET') {
       const F = await myFac();
       if (!F) return json({ fac: null });
@@ -518,7 +528,8 @@ async function handleApi(req, env, url, deps = {}) {
       const recent = (await db.prepare(`SELECT u.id uid, u.name gname, p.name, u.email, u.created, u.banned, u.ban_reason, p.seen, p.lvl, p.fac, (SELECT COUNT(*) FROM zones z WHERE z.uid = u.id) zones, (SELECT COUNT(DISTINCT b.user_id) FROM user_ips a JOIN user_ips b ON a.ip = b.ip WHERE a.user_id = u.id AND b.user_id != u.id) shared, (SELECT COUNT(*) FROM chat c WHERE c.uid = u.id) msgs FROM users u LEFT JOIN players p ON p.uid = u.id ORDER BY COALESCE(p.seen, u.created) DESC LIMIT 300`).all()).results || [];
       const mods = isAdmin ? ((await db.prepare(`SELECT email, added FROM mods ORDER BY added`).all()).results || []) : null;
       const lastChat = (await db.prepare(`SELECT id, uid, name, txt, t FROM chat ORDER BY id DESC LIMIT 30`).all()).results || [];
-      return json({ role: isAdmin ? 'admin' : 'mod', pending: pend, stats, recent: recent.map(r => ({ ...r, email: isAdmin ? r.email : undefined, gname: isAdmin ? r.gname : undefined, admin: ADMIN_EMAILS.includes(String(r.email || '').toLowerCase()) })), mods, chat: lastChat });
+      const lastArts = (await db.prepare(`SELECT a.id, a.title, a.body, a.t, a.img IS NOT NULL hasimg, p.name FROM articles a LEFT JOIN players p ON p.uid = a.uid ORDER BY a.id DESC LIMIT 25`).all()).results || [];
+      return json({ role: isAdmin ? 'admin' : 'mod', pending: pend, stats, recent: recent.map(r => ({ ...r, email: isAdmin ? r.email : undefined, gname: isAdmin ? r.gname : undefined, admin: ADMIN_EMAILS.includes(String(r.email || '').toLowerCase()) })), mods, chat: lastChat, arts: lastArts });
     }
     if (path === '/api/mod/decide' && req.method === 'POST') {
       const b = await req.json().catch(() => ({}));
