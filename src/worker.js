@@ -38,13 +38,14 @@ async function ensureSchema(db) {
     db.prepare(`CREATE TABLE IF NOT EXISTS refcodes (code TEXT PRIMARY KEY, uid TEXT UNIQUE NOT NULL)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS referrals (uid TEXT PRIMARY KEY, parrain TEXT NOT NULL, t INTEGER, cl TEXT)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS alliances (a TEXT NOT NULL, b TEXT NOT NULL, status TEXT NOT NULL, t INTEGER, PRIMARY KEY (a, b))`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS moves (uid TEXT PRIMARY KEY, data TEXT NOT NULL, until INTEGER NOT NULL)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS cvotes (cid INTEGER, uid TEXT, yes INTEGER, PRIMARY KEY (cid, uid))`),
   ]);
   const ep = await db.prepare(`SELECT v FROM world_meta WHERE k = 'epoch'`).first();
   if (!ep || ep.v < WORLD_EPOCH) {
     await db.batch([
       db.prepare(`DELETE FROM zones`), db.prepare(`DELETE FROM chat`), db.prepare(`DELETE FROM members`),
-      db.prepare(`DELETE FROM ministers`), db.prepare(`DELETE FROM cands`), db.prepare(`DELETE FROM cvotes`), db.prepare(`DELETE FROM alliances`),
+      db.prepare(`DELETE FROM ministers`), db.prepare(`DELETE FROM cands`), db.prepare(`DELETE FROM cvotes`), db.prepare(`DELETE FROM alliances`), db.prepare(`DELETE FROM moves`),
       db.prepare(`UPDATE players SET fac = '', home = NULL, lvl = 1`), db.prepare(`UPDATE users SET save = NULL, save_at = NULL`),
       db.prepare(`INSERT INTO world_meta (k, v) VALUES ('epoch', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v`).bind(WORLD_EPOCH),
       db.prepare(`INSERT INTO world_meta (k, v) VALUES ('v', 1) ON CONFLICT(k) DO UPDATE SET v = v + 1`),
@@ -315,11 +316,13 @@ async function handleApi(req, env, url, deps = {}) {
     const al = (await db.prepare(`SELECT a, b, status FROM alliances WHERE a = ? OR b = ?`).bind(user.id, user.id).all()).results || [];
     const ally = { ok: [], inc: [], out: [] };
     for (const r of al) { const o = r.a === user.id ? r.b : r.a; if (r.status === 'ok') ally.ok.push(o); else if (r.b === user.id) ally.inc.push(o); else ally.out.push(o); }
+    const mvr = (await db.prepare(`SELECT uid, data FROM moves WHERE until > ? AND uid != ?`).bind(now, user.id).all()).results || [];
+    const mv = mvr.map(r => ({ uid: r.uid, list: JSON.parse(r.data) }));
     const pend = isMod ? (((await db.prepare(`SELECT COUNT(*) n FROM media WHERE status = 'pending'`).first()) || {}).n || 0) : 0;
-    if (since === v) return json({ v, same: true, me: user.id, role, pend, ally });
+    if (since === v) return json({ v, same: true, me: user.id, role, pend, ally, mv });
     const zs = (await db.prepare(`SELECT z, uid, g FROM zones`).all()).results || [];
     const ps = (await db.prepare(`SELECT uid, name, fac, color, lvl, home, img, flag, seen FROM players`).all()).results || [];
-    return json({ v, me: user.id, role, pend, ally, zones: zs.map(r => [r.z, r.uid, r.g]), players: ps });
+    return json({ v, me: user.id, role, pend, ally, mv, zones: zs.map(r => [r.z, r.uid, r.g]), players: ps });
   }
 
   if (path === '/api/world/sync' && req.method === 'POST') {
@@ -330,6 +333,11 @@ async function handleApi(req, env, url, deps = {}) {
     const nv = { name: String(p.name || '').slice(0, 24), fac: String(p.fac || '').slice(0, 40), color: /^#[0-9a-f]{6}$/i.test(p.color || '') ? p.color : '#8e9aad', lvl: Math.max(1, Math.min(999, p.lvl | 0)), home: Number.isInteger(p.home) ? p.home : null };
     if (!cur || cur.name !== nv.name || cur.fac !== nv.fac || cur.color !== nv.color || cur.home !== nv.home) changed = true;
     await db.prepare(`UPDATE players SET name = ?, fac = ?, color = ?, lvl = ?, home = ? WHERE uid = ?`).bind(nv.name || 'Joueur-' + String(user.id).slice(-4), nv.fac, nv.color, nv.lvl, nv.home, user.id).run();
+    if (Array.isArray(b.mv)) {
+      const list = b.mv.slice(0, 100).map(m => ({ id: m.id | 0, from: m.from | 0, to: m.to | 0, mode: ['pied', 'tank', 'bateau', 'avion'].includes(m.mode) ? m.mode : 'pied', kind: ['attack', 'move', 'scout', 'retreat'].includes(m.kind) ? m.kind : 'move', s: Math.max(0, Math.min(1e7, m.s | 0)), tk: Math.max(0, m.tk | 0), av: Math.max(0, m.av | 0), r0: +m.r0 || now, r1: +m.r1 || now })).filter(m => m.r1 > now && m.r1 - now < 30 * 86400000);
+      if (list.length) await db.prepare(`INSERT INTO moves (uid, data, until) VALUES (?, ?, ?) ON CONFLICT(uid) DO UPDATE SET data = excluded.data, until = excluded.until`).bind(user.id, JSON.stringify(list), Math.max(...list.map(m => m.r1))).run();
+      else await db.prepare(`DELETE FROM moves WHERE uid = ?`).bind(user.id).run();
+    }
     const claims = Array.isArray(b.claims) ? b.claims.slice(0, 200) : [];
     const conflicts = [];
     for (const c of claims) {

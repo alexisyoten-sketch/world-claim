@@ -1288,7 +1288,7 @@ function resolve(m){const i=m.to;const o=state.owner[i];
 const BMAX=5;
 const usSide=o=>o==='P'||(!!state.member&&o===state.member);
 const warWith=o=>!!o&&o!=='P'&&state.rel[o]==='guerre';
-function seeMv(m){return usSide(m.own)||warWith(m.own)||usSide(state.owner[m.to])||state.rel[m.own]==='allie'||state.rel[state.owner[m.to]]==='allie'}
+function seeMv(m){if(m.remote)return true;return usSide(m.own)||warWith(m.own)||usSide(state.owner[m.to])||state.rel[m.own]==='allie'||state.rel[state.owner[m.to]]==='allie'}
 function seeBattle(B){return true}
 function allied(a,b){if(a===b)return true;if(!a||!b)return false;if(state.member&&((a==='P'&&b===state.member)||(b==='P'&&a===state.member)))return true;if(a==='P')return state.rel[b]==='allie';if(b==='P')return state.rel[a]==='allie';return false}
 function battleAt(i){return (state.battles||[]).find(B=>B.z===i)}
@@ -1486,7 +1486,7 @@ function step(dh){state.t+=dh;
  const cap=factoryCap();if(state.prod.length&&cap>0){let budget=cap*dh;while(state.prod.length&&budget>0){const p=state.prod[0];const u=Math.min(budget,p.left);p.left-=u;budget-=u;if(p.left<=1e-9){state.prod.shift();const it=IT[p.k];if(p.k==='armes')state.res.armes+=10;else state.res[p.k]++;gainXP(8);toast(`${I(it.ic)} L’usine a terminé : <b>${it.n}</b>`,'good')}}}
  battleTick();
  const inc=income();state.wheat+=inc.wheat*dh;state.oil+=inc.oil*dh;state.money+=inc.money*dh;state.iron+=inc.iron*dh;entStep(dh);
- for(const m of state.mv.slice())if(state.t>=m.t1){state.mv.splice(state.mv.indexOf(m),1);resolve(m)}
+ for(const m of state.mv.slice())if(state.t>=m.t1){state.mv.splice(state.mv.indexOf(m),1);if(!m.remote)resolve(m)}
  if(state.t>=(state.wwT||0)){state.wwT=state.t+rnd(5,12);worldWar(false)}
  const h=Math.floor(state.t);if(h>state.lastHour){state.lastHour=h;botHourly()}
  const d=day();if(d>state.lastDay){state.lastDay=d;botDaily()}
@@ -2695,7 +2695,15 @@ function mpAllyUpd(d){if(!d.ally)return;const A=d.ally;const nm=u=>{const p=mpPl
  const c=A.inc.length;const nb=document.querySelector('#nav [data-v="diplo"]');if(nb){let i=nb.querySelector('.mpb2');if(c){if(!i){i=document.createElement('i');i.className='mpb2';i.style.cssText='position:absolute;top:4px;right:10px;min-width:16px;height:16px;border-radius:8px;background:#e5484d;color:#fff;font:800 10px/16px Sora,sans-serif;font-style:normal;text-align:center';nb.style.position='relative';nb.appendChild(i)}i.textContent=c}else if(i)i.remove()}
  if(view==='diplo'){lastHTML='';render()}}
 async function mpAllyPost(u,uid,extra){try{const r=await fetch(u,{method:'POST',headers:authHdr(),body:JSON.stringify(Object.assign({uid},extra||{}))});const j=await r.json().catch(()=>({}));if(!r.ok){toast(j.error||'Action impossible.','bad');return null}mpV=-1;await mpSync();return j}catch(e){toast('Connexion perdue.','bad');return null}}
-function mpApply(d){mpPendUpd(d);if(d.same){mpAllyUpd(d);return}if(d.same)return;mpV=d.v;mpMe=d.me;mpRole=d.role||'player';mpPlayers={};for(const p of d.players||[]){mpPlayers[p.uid]=p;if(p.uid!==mpMe)mpPlayerBot(p)}
+let mpSeenMv=new Set();
+function mpMoves(d){if(!d.mv)return;const now=Date.now(),sp=state.speed||1;const keep=new Set();
+ for(const e of d.mv){const own='u'+e.uid;const b=bot(own);if(!b)continue;for(const x of e.list){const id='r'+e.uid+'_'+x.id;keep.add(id);if(x.from==null||!Z[x.from]||!Z[x.to])continue;
+  const t0=state.t+(x.r0-now)/3600000*sp,t1=state.t+(x.r1-now)/3600000*sp;let m=state.mv.find(q=>q.id===id);
+  if(!m){m={id,remote:1,own,from:x.from,to:x.to,mode:x.mode,kind:x.kind,s:x.s,a:x.s,tk:x.tk,bt:0,av:x.av,t0,t1};state.mv.push(m);dirty=true;
+   if(!mpSeenMv.has(id)&&x.kind==='attack'&&state.owner[x.to]==='P')toast(`${I('swords')} <b>${esc(b.n)}</b> attaque <b>${esc(cityOf(x.to)||Z[x.to].n)}</b> avec ${fmt(x.s)} soldats${x.tk?` et ${x.tk} tanks`:''} — arrivée dans ${dur(Math.max(0,t1-state.t))}. Renforce ta garnison !`,'bad',`z:${x.to}`);mpSeenMv.add(id)}
+  else{m.t0=t0;m.t1=t1;m.s=x.s;m.a=x.s}}}
+ const n0=state.mv.length;state.mv=state.mv.filter(m=>!m.remote||keep.has(m.id));if(state.mv.length!==n0)dirty=true}
+function mpApply(d){mpPendUpd(d);if(d.same){mpAllyUpd(d);mpMoves(d);return}if(d.same)return;mpV=d.v;mpMe=d.me;mpRole=d.role||'player';mpPlayers={};for(const p of d.players||[]){mpPlayers[p.uid]=p;if(p.uid!==mpMe)mpPlayerBot(p)}
  state.bots=state.bots.filter(b=>b.real&&mpPlayers[b.id.slice(1)]);
  const srv={};for(const [z,uid,g] of d.zones||[])srv[z]={uid,g};mpServer=srv;
  let ch=false;
@@ -2703,14 +2711,15 @@ function mpApply(d){mpPendUpd(d);if(d.same){mpAllyUpd(d);return}if(d.same)return
   if(o==='P'){if(s&&s.uid!==mpMe){const p=mpPlayers[s.uid];state.owner[z]=mpId(s.uid);state.gar[z]=s.g;ch=true;if(z===state.home)toast(`${I('swords')} <b>${esc(p?p.fac||p.name:'Un joueur')}</b> a pris ta ville !`,'bad');else toast(`${I('swords')} Tu as perdu <b>${esc(Z[z].n)}</b>.`,'bad')}}
   else if(!s){delete state.owner[z];ch=true}}
  for(const k in srv){const z=+k,s=srv[k];if(s.uid===mpMe){if(state.owner[z]!=='P'){state.owner[z]='P';if(state.gar[z]==null)state.gar[z]=s.g;ch=true}}else{const id=mpId(s.uid);if(state.owner[z]!==id){state.owner[z]=id;ch=true}state.gar[z]=s.g}}
- mpPrevP=new Set(myZones());if(ch){dirty=true;scT=null;lastHTML='';if(view)render()}modBtn();mpAllyUpd(d)}
+ mpPrevP=new Set(myZones());if(ch){dirty=true;scT=null;lastHTML='';if(view)render()}modBtn();mpAllyUpd(d);mpMoves(d)}
 async function mpSync(){if(!mpOn||mpBusy||!authTok)return;mpBusy=true;try{
   const cur=new Set(myZones());const claims=[],release=[];
   for(const z of cur){const s=mpServer[z];if(!s||s.uid!==mpMe)claims.push({z,g:state.gar[z]|0,how:z===state.home&&!s?'settle':'capture'})}
   if(mpPrevP)for(const z of mpPrevP)if(!cur.has(z)&&mpServer[z]&&mpServer[z].uid===mpMe)release.push(z);
   const gar={};for(const z of cur)gar[z]=state.gar[z]|0;
+  const now=Date.now(),sp=state.speed||1;const mvs=state.mv.filter(m=>m.own==='P'&&!m.remote&&m.t1>state.t).map(m=>({id:m.id,from:m.from,to:m.to,mode:m.mode,kind:m.kind,s:m.s,tk:m.tk,av:m.av,r0:Math.round(now+(m.t0-state.t)*3600000/sp),r1:Math.round(now+(m.t1-state.t)*3600000/sp)}));
   const pf=state.profile||{};const prof={name:pf.name||'',fac:state.fac?state.fac.n:'',color:state.fac?state.fac.c:'#8e9aad',lvl:level(),home:state.home};
-  const r=await fetch('/api/world/sync',{method:'POST',headers:authHdr(),body:JSON.stringify({prof,claims,release,gar})});
+  const r=await fetch('/api/world/sync',{method:'POST',headers:authHdr(),body:JSON.stringify({prof,claims,release,gar,mv:mvs})});
   if(r.ok){const d=await r.json();for(const z of d.conflicts||[]){if(z===state.home){toast('Cette ville vient d’être prise par un autre joueur. Choisis-en une autre.','bad');state.home=null}delete state.owner[z]}}
   else if(r.status===403){const d=await r.json().catch(()=>({}));bannedScreen(d.user);mpOn=false;return}
   const w=await fetch('/api/world?v='+(claims.length||release.length?-1:mpV),{headers:authHdr()});if(w.ok)mpApply(await w.json());
@@ -2726,7 +2735,7 @@ async function mpMedia(){const pf=state.profile||{};const send=async(kind,data)=
  const fl=state.fac&&state.fac.img;if(fl&&!sig('flag',fl))await send('flag',fl);else if(fl)mpImgSent.flag=fl}
 function mpStart(){if(mpOn||!MP)return;mpOn=true;state.bots=state.bots.filter(b=>b.real);for(const k in state.chat)state.chat[k]=(state.chat[k]||[]).filter(m=>m.real);state.chat.monde=state.chat.monde||[];state.dm={};state.news=(state.news||[]).filter(n=>n.a==='Toi');state.battles=(state.battles||[]).filter(B=>B.a0==='P'||B.d0==='P');state.mv=state.mv.filter(m=>m.own==='P');
  for(const k of Object.keys(state.owner))if(state.owner[k]!=='P')delete state.owner[k];dirty=true;scT=null;
- mpSync();mpChat();setInterval(mpSync,6000);setInterval(mpChat,4000);setTimeout(async()=>{await mpRefLoad();if(pendingRef&&!state.refUsed)mpRefUse(pendingRef,true)},2500);setInterval(mpRefLoad,60000)}
+ mpSync();mpChat();setInterval(mpSync,4000);setInterval(mpChat,4000);setTimeout(async()=>{await mpRefLoad();if(pendingRef&&!state.refUsed)mpRefUse(pendingRef,true)},2500);setInterval(mpRefLoad,60000)}
 /* ---------- gouvernement réel (ministres élus) ---------- */
 let mpFac=null,mpFacT=0;
 async function mpFacLoad(){if(!mpOn||!authTok)return;try{const r=await fetch('/api/fac',{headers:authHdr()});if(!r.ok)return;const d=await r.json();const s=JSON.stringify(d);if(s!==JSON.stringify(mpFac)){mpFac=d;if(view==='gov'||view==='faction'){lastHTML='';render()}}mpFacT=Date.now()}catch(e){}}
