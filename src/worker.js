@@ -3,6 +3,7 @@
 const GOOGLE_CLIENT_ID = '813955860771-m5hhbr62n6smbl6qsjbsnaucjmakho72.apps.googleusercontent.com';
 const MAX_ACCOUNTS_PER_IP = 2;
 const MAX_SAVE_BYTES = 2_000_000;
+const WORLD_EPOCH = 11; // augmenter pour remettre le monde à zéro
 const ADMIN_EMAILS = ['alexisyoten@gmail.com'];
 const MAX_IMG = 400_000;
 
@@ -38,6 +39,16 @@ async function ensureSchema(db) {
     db.prepare(`CREATE TABLE IF NOT EXISTS referrals (uid TEXT PRIMARY KEY, parrain TEXT NOT NULL, t INTEGER, cl TEXT)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS cvotes (cid INTEGER, uid TEXT, yes INTEGER, PRIMARY KEY (cid, uid))`),
   ]);
+  const ep = await db.prepare(`SELECT v FROM world_meta WHERE k = 'epoch'`).first();
+  if (!ep || ep.v < WORLD_EPOCH) {
+    await db.batch([
+      db.prepare(`DELETE FROM zones`), db.prepare(`DELETE FROM chat`), db.prepare(`DELETE FROM members`),
+      db.prepare(`DELETE FROM ministers`), db.prepare(`DELETE FROM cands`), db.prepare(`DELETE FROM cvotes`),
+      db.prepare(`UPDATE players SET fac = '', home = NULL, lvl = 1`), db.prepare(`UPDATE users SET save = NULL, save_at = NULL`),
+      db.prepare(`INSERT INTO world_meta (k, v) VALUES ('epoch', ?) ON CONFLICT(k) DO UPDATE SET v = excluded.v`).bind(WORLD_EPOCH),
+      db.prepare(`INSERT INTO world_meta (k, v) VALUES ('v', 1) ON CONFLICT(k) DO UPDATE SET v = v + 1`),
+    ]);
+  }
   schemaReady = true;
 }
 
