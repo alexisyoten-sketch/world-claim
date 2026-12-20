@@ -31,6 +31,12 @@ async function ensureSchema(db) {
     db.prepare(`CREATE TABLE IF NOT EXISTS chat (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, name TEXT, ch TEXT, txt TEXT, t INTEGER)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS media (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, kind TEXT, data TEXT, status TEXT, t INTEGER, by TEXT)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS mods (email TEXT PRIMARY KEY, added INTEGER)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS members (uid TEXT PRIMARY KEY, chief TEXT NOT NULL, t INTEGER)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS ministers (chief TEXT NOT NULL, post TEXT NOT NULL, uid TEXT NOT NULL, t INTEGER, PRIMARY KEY (chief, post))`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS cands (id INTEGER PRIMARY KEY AUTOINCREMENT, chief TEXT, post TEXT, uid TEXT, t0 INTEGER, t1 INTEGER, status TEXT)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS refcodes (code TEXT PRIMARY KEY, uid TEXT UNIQUE NOT NULL)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS referrals (uid TEXT PRIMARY KEY, parrain TEXT NOT NULL, t INTEGER, cl TEXT)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS cvotes (cid INTEGER, uid TEXT, yes INTEGER, PRIMARY KEY (cid, uid))`),
   ]);
   schemaReady = true;
 }
@@ -128,6 +134,135 @@ async function handleApi(req, env, url, deps = {}) {
   const isMod = isAdmin || !!(await db.prepare(`SELECT 1 FROM mods WHERE email = ?`).bind((user.email || '').toLowerCase()).first());
   const bump = () => db.prepare(`INSERT INTO world_meta (k, v) VALUES ('v', 1) ON CONFLICT(k) DO UPDATE SET v = v + 1`).run();
   const ver = async () => ((await db.prepare(`SELECT v FROM world_meta WHERE k = 'v'`).first()) || { v: 0 }).v;
+  if (path.startsWith('/api/ref')) {
+    if (user.banned) return json({ user: publicUser(user) }, 403);
+    const RW = { join: 0, l5: 5, l10: 10 };
+    const getCode = async () => {
+      const r = await db.prepare(`SELECT code FROM refcodes WHERE uid = ?`).bind(user.id).first();
+      if (r) return r.code;
+      const pl = await db.prepare(`SELECT name FROM players WHERE uid = ?`).bind(user.id).first();
+      const base = (String((pl && pl.name && !/^Joueur/.test(pl.name)) ? pl.name : 'WORLD').normalize('NFD').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 5)) || 'WORLD';
+      for (let k = 0; k < 30; k++) {
+        const code = base + (100 + Math.floor(Math.random() * 900));
+        if (!(await db.prepare(`SELECT 1 FROM refcodes WHERE code = ?`).bind(code).first())) { await db.prepare(`INSERT INTO refcodes (code, uid) VALUES (?, ?)`).bind(code, user.id).run(); return code; }
+      }
+      return null;
+    };
+    if (path === '/api/ref' && req.method === 'GET') {
+      const code = await getCode();
+      const fs = (await db.prepare(`SELECT r.uid, r.t, r.cl, p.name, p.lvl FROM referrals r LEFT JOIN players p ON p.uid = r.uid WHERE r.parrain = ? ORDER BY r.t`).bind(user.id).all()).results || [];
+      const used = await db.prepare(`SELECT c.code FROM referrals r LEFT JOIN refcodes c ON c.uid = r.parrain WHERE r.uid = ?`).bind(user.id).first();
+      return json({ code, used: used ? used.code || 'OK' : null, filleuls: fs.map(f => ({ uid: f.uid, name: f.name || 'Joueur', lvl: f.lvl || 1, cl: JSON.parse(f.cl || '{}') })) });
+    }
+    if (path === '/api/ref/use' && req.method === 'POST') {
+      const b = await req.json().catch(() => ({}));
+      const code = String(b.code || '').trim().toUpperCase();
+      if (await db.prepare(`SELECT 1 FROM referrals WHERE uid = ?`).bind(user.id).first()) return json({ error: 'Tu as déjà utilisé un code de parrainage.' }, 400);
+      const c = await db.prepare(`SELECT uid FROM refcodes WHERE code = ?`).bind(code).first();
+      if (!c) return json({ error: 'Ce code n’existe pas.' }, 404);
+      if (c.uid === user.id) return json({ error: 'Tu ne peux pas utiliser ton propre code.' }, 400);
+      if (now - (user.created || now) > 7 * 86400000) return json({ error: 'Le code de parrainage s’utilise dans les 7 jours après l’inscription.' }, 400);
+      const same = await db.prepare(`SELECT 1 FROM user_ips a JOIN user_ips b ON a.ip = b.ip WHERE a.user_id = ? AND b.user_id = ?`).bind(user.id, c.uid).first();
+      if (same) return json({ error: 'Ton parrain et toi utilisez la même connexion : parrainage refusé.' }, 400);
+      await db.prepare(`INSERT INTO referrals (uid, parrain, t, cl) VALUES (?, ?, ?, '{}')`).bind(user.id, c.uid, now).run();
+      return json({ ok: true });
+    }
+    if (path === '/api/ref/claim' && req.method === 'POST') {
+      const b = await req.json().catch(() => ({}));
+      const k = String(b.k || '');
+      if (!(k in RW)) return json({ error: 'Récompense inconnue.' }, 400);
+      const r = await db.prepare(`SELECT r.cl, p.lvl FROM referrals r LEFT JOIN players p ON p.uid = r.uid WHERE r.uid = ? AND r.parrain = ?`).bind(String(b.uid || ''), user.id).first();
+      if (!r) return json({ error: 'Filleul introuvable.' }, 404);
+      const cl = JSON.parse(r.cl || '{}');
+      if (cl[k]) return json({ error: 'Déjà récupéré.' }, 400);
+      if ((r.lvl || 1) < RW[k]) return json({ error: 'Ton filleul n’a pas encore atteint ce niveau.' }, 400);
+      cl[k] = 1;
+      await db.prepare(`UPDATE referrals SET cl = ? WHERE uid = ?`).bind(JSON.stringify(cl), String(b.uid)).run();
+      return json({ ok: true });
+    }
+  }
+
+  if (path.startsWith('/api/fac')) {
+    if (user.banned) return json({ user: publicUser(user) }, 403);
+    const POSTS = ['eco', 'def', 'int', 'ext'];
+    const TERM = 15 * 86400000, VOTE = 24 * 3600000;
+    const pName = async (uid) => ((await db.prepare(`SELECT name FROM players WHERE uid = ?`).bind(uid).first()) || {}).name || 'Joueur';
+    const myFac = async () => {
+      const me = await db.prepare(`SELECT fac FROM players WHERE uid = ?`).bind(user.id).first();
+      if (me && me.fac) return { chief: user.id, role: 'chef' };
+      const m = await db.prepare(`SELECT chief FROM members WHERE uid = ?`).bind(user.id).first();
+      if (m) { const c = await db.prepare(`SELECT fac FROM players WHERE uid = ?`).bind(m.chief).first(); if (c && c.fac) return { chief: m.chief, role: 'membre' }; }
+      return null;
+    };
+    const resolve = async (chief) => {
+      await db.prepare(`DELETE FROM ministers WHERE chief = ? AND t < ?`).bind(chief, now - TERM).run();
+      await db.prepare(`DELETE FROM ministers WHERE chief = ? AND uid NOT IN (SELECT uid FROM members WHERE chief = ?)`).bind(chief, chief).run();
+      const due = (await db.prepare(`SELECT * FROM cands WHERE chief = ? AND status = 'open' AND t1 <= ? ORDER BY t1`).bind(chief, now).all()).results || [];
+      for (const c of due) {
+        const v = await db.prepare(`SELECT SUM(yes) y, SUM(1 - yes) n FROM cvotes WHERE cid = ?`).bind(c.id).first();
+        const y = (v && v.y) || 0, n = (v && v.n) || 0;
+        const taken = await db.prepare(`SELECT 1 FROM ministers WHERE chief = ? AND post = ?`).bind(chief, c.post).first();
+        const stillMember = await db.prepare(`SELECT 1 FROM members WHERE uid = ? AND chief = ?`).bind(c.uid, chief).first();
+        const won = y > n && !taken && stillMember;
+        if (won) await db.prepare(`INSERT INTO ministers (chief, post, uid, t) VALUES (?, ?, ?, ?)`).bind(chief, c.post, c.uid, now).run();
+        await db.prepare(`UPDATE cands SET status = ? WHERE id = ?`).bind(won ? 'won' : 'lost', c.id).run();
+      }
+    };
+    if (path === '/api/fac' && req.method === 'GET') {
+      const F = await myFac();
+      if (!F) return json({ fac: null });
+      await resolve(F.chief);
+      const chief = await db.prepare(`SELECT name, fac, color FROM players WHERE uid = ?`).bind(F.chief).first();
+      const mem = (await db.prepare(`SELECT m.uid, p.name FROM members m LEFT JOIN players p ON p.uid = m.uid WHERE m.chief = ? ORDER BY m.t`).bind(F.chief).all()).results || [];
+      const mins = (await db.prepare(`SELECT m.post, m.uid, m.t, p.name FROM ministers m LEFT JOIN players p ON p.uid = m.uid WHERE m.chief = ?`).bind(F.chief).all()).results || [];
+      const cs = (await db.prepare(`SELECT c.id, c.post, c.uid, c.t1, p.name, (SELECT COALESCE(SUM(yes),0) FROM cvotes WHERE cid = c.id) y, (SELECT COALESCE(SUM(1-yes),0) FROM cvotes WHERE cid = c.id) n, (SELECT yes FROM cvotes WHERE cid = c.id AND uid = ?) mine FROM cands c LEFT JOIN players p ON p.uid = c.uid WHERE c.chief = ? AND c.status = 'open' ORDER BY c.t1`).bind(user.id, F.chief).all()).results || [];
+      const ministers = {}; for (const m of mins) ministers[m.post] = { uid: m.uid, name: m.name || 'Joueur', end: m.t + TERM, me: m.uid === user.id };
+      return json({ fac: chief.fac, color: chief.color, chief: F.chief, chiefName: chief.name, role: F.role, me: user.id, voters: mem.length + 1,
+        members: mem.map(m => ({ uid: m.uid, name: m.name || 'Joueur', me: m.uid === user.id })), ministers,
+        cands: cs.map(c => ({ id: c.id, post: c.post, name: c.name || 'Joueur', me: c.uid === user.id, end: c.t1, yes: c.y, no: c.n, mine: c.mine })) });
+    }
+    if (path === '/api/fac/join' && req.method === 'POST') {
+      const b = await req.json().catch(() => ({}));
+      const chief = String(b.chief || '');
+      if (chief === user.id) return json({ error: 'C’est ta propre faction.' }, 400);
+      const c = await db.prepare(`SELECT fac FROM players WHERE uid = ?`).bind(chief).first();
+      if (!c || !c.fac) return json({ error: 'Cette faction n’existe plus.' }, 404);
+      await db.prepare(`DELETE FROM ministers WHERE uid = ?`).bind(user.id).run();
+      await db.prepare(`UPDATE cands SET status = 'lost' WHERE uid = ? AND status = 'open'`).bind(user.id).run();
+      await db.prepare(`INSERT INTO members (uid, chief, t) VALUES (?, ?, ?) ON CONFLICT(uid) DO UPDATE SET chief = excluded.chief, t = excluded.t`).bind(user.id, chief, now).run();
+      return json({ ok: true });
+    }
+    if (path === '/api/fac/leave' && req.method === 'POST') {
+      await db.prepare(`DELETE FROM members WHERE uid = ?`).bind(user.id).run();
+      await db.prepare(`DELETE FROM ministers WHERE uid = ?`).bind(user.id).run();
+      await db.prepare(`UPDATE cands SET status = 'lost' WHERE uid = ? AND status = 'open'`).bind(user.id).run();
+      return json({ ok: true });
+    }
+    if (path === '/api/fac/candidate' && req.method === 'POST') {
+      const b = await req.json().catch(() => ({}));
+      const post = String(b.post || '');
+      if (!POSTS.includes(post)) return json({ error: 'Poste inconnu.' }, 400);
+      const F = await myFac();
+      if (!F) return json({ error: 'Rejoins d’abord une faction.' }, 400);
+      if (F.role === 'chef') return json({ error: 'Le chef ne peut pas être ministre.' }, 400);
+      await resolve(F.chief);
+      if (await db.prepare(`SELECT 1 FROM ministers WHERE chief = ? AND post = ?`).bind(F.chief, post).first()) return json({ error: 'Ce poste est déjà occupé.' }, 400);
+      if (await db.prepare(`SELECT 1 FROM ministers WHERE chief = ? AND uid = ?`).bind(F.chief, user.id).first()) return json({ error: 'Tu es déjà ministre.' }, 400);
+      if (await db.prepare(`SELECT 1 FROM cands WHERE uid = ? AND status = 'open'`).bind(user.id).first()) return json({ error: 'Tu es déjà candidat à un poste.' }, 400);
+      const r = await db.prepare(`INSERT INTO cands (chief, post, uid, t0, t1, status) VALUES (?, ?, ?, ?, ?, 'open')`).bind(F.chief, post, user.id, now, now + VOTE).run();
+      return json({ ok: true });
+    }
+    if (path === '/api/fac/vote' && req.method === 'POST') {
+      const b = await req.json().catch(() => ({}));
+      const F = await myFac();
+      if (!F) return json({ error: 'Rejoins d’abord une faction.' }, 400);
+      const c = await db.prepare(`SELECT * FROM cands WHERE id = ? AND chief = ? AND status = 'open'`).bind(b.id | 0, F.chief).first();
+      if (!c || c.t1 <= now) return json({ error: 'Ce vote est terminé.' }, 400);
+      await db.prepare(`INSERT INTO cvotes (cid, uid, yes) VALUES (?, ?, ?) ON CONFLICT(cid, uid) DO UPDATE SET yes = excluded.yes`).bind(c.id, user.id, b.yes ? 1 : 0).run();
+      return json({ ok: true });
+    }
+  }
+
   if (path.startsWith('/api/world') || path.startsWith('/api/chat') || path.startsWith('/api/media') || path.startsWith('/api/mod')) {
     if (user.banned) return json({ user: publicUser(user) }, 403);
     await db.prepare(`INSERT INTO players (uid, name, seen, joined) VALUES (?, ?, ?, ?) ON CONFLICT(uid) DO UPDATE SET seen = excluded.seen`).bind(user.id, 'Joueur-' + String(user.id).slice(-4), now, now).run();
