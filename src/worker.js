@@ -283,10 +283,11 @@ async function handleApi(req, env, url, deps = {}) {
     const v = await ver();
     const since = Number(url.searchParams.get('v') || -1);
     const role = isAdmin ? 'admin' : isMod ? 'mod' : 'player';
-    if (since === v) return json({ v, same: true, me: user.id, role });
+    const pend = isMod ? (((await db.prepare(`SELECT COUNT(*) n FROM media WHERE status = 'pending'`).first()) || {}).n || 0) : 0;
+    if (since === v) return json({ v, same: true, me: user.id, role, pend });
     const zs = (await db.prepare(`SELECT z, uid, g FROM zones`).all()).results || [];
     const ps = (await db.prepare(`SELECT uid, name, fac, color, lvl, home, img, flag, seen FROM players`).all()).results || [];
-    return json({ v, me: user.id, role, zones: zs.map(r => [r.z, r.uid, r.g]), players: ps });
+    return json({ v, me: user.id, role, pend, zones: zs.map(r => [r.z, r.uid, r.g]), players: ps });
   }
 
   if (path === '/api/world/sync' && req.method === 'POST') {

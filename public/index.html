@@ -2674,7 +2674,10 @@ const MP=AUTH_ON;let mpOn=false,mpV=-1,mpMe=null,mpRole='player',mpServer={},mpP
 const mpId=uid=>'u'+uid;
 function mpPlayerBot(p){const id=mpId(p.uid);let b=state.bots.find(x=>x.id===id);if(!b){b={id,real:1,money:0,s:0,tax:0,lastCq:0};state.bots.push(b);state.rel[id]=state.rel[id]||'neutre'}
  b.n=p.fac||p.name||'Joueur';b.c=p.color||'#8e9aad';b.img=p.flag||null;b.lead=p.name||'Joueur';b.pimg=p.img||null;b.mem=1;b.lvl=p.lvl||1;return b}
-function mpApply(d){if(d.same)return;mpV=d.v;mpMe=d.me;mpRole=d.role||'player';mpPlayers={};for(const p of d.players||[]){mpPlayers[p.uid]=p;if(p.uid!==mpMe)mpPlayerBot(p)}
+let mpPend=-1;
+function mpPendUpd(d){if(d.role)mpRole=d.role;modBtn();if(mpRole==='player')return;const n=d.pend|0;const b=$('#modb');if(b){let i=b.querySelector('.mpb');if(n>0){if(!i){i=document.createElement('i');i.className='mpb';b.appendChild(i)}i.textContent=n>9?'9+':n}else if(i)i.remove()}
+ if(mpPend>=0&&n>mpPend)toast(`${I('shield')} <b>Modération</b> : ${n-mpPend>1?(n-mpPend)+' nouvelles images':'une nouvelle image'} à valider (photo de profil ou drapeau).`,'',null);mpPend=n}
+function mpApply(d){mpPendUpd(d);if(d.same)return;mpV=d.v;mpMe=d.me;mpRole=d.role||'player';mpPlayers={};for(const p of d.players||[]){mpPlayers[p.uid]=p;if(p.uid!==mpMe)mpPlayerBot(p)}
  state.bots=state.bots.filter(b=>b.real&&mpPlayers[b.id.slice(1)]);
  const srv={};for(const [z,uid,g] of d.zones||[])srv[z]={uid,g};mpServer=srv;
  let ch=false;
@@ -2737,7 +2740,7 @@ async function mpRefUse(c,auto){try{const r=await fetch('/api/ref/use',{method:'
 async function mpRefClaim(r,k,w){try{const q=await fetch('/api/ref/claim',{method:'POST',headers:authHdr(),body:JSON.stringify({uid:r.uid,k})});const j=await q.json().catch(()=>({}));if(!q.ok){toast(j.error||'Impossible.','bad');return}
  r.cl[k]=1;if(w.m)state.money+=w.m;if(w.g)state.gold+=w.g;toast(`${I('gift')} Récompense de parrainage : <b>${w.r}</b>`,'good',null);const n=state.refs.length;if(n>=3&&!owned('ncol')){(state.purch=state.purch||[]).push({id:'ncol',t:state.t,eur:0,ref:1});setAvatar()}if(n>=10&&!state.ref10){state.ref10=1;state.gold+=200}hud();lastHTML='';render();pushSave()}catch(e){}}
 /* ---------- modération ---------- */
-function modBtn(){let b=$('#modb');if(mpRole==='player'){if(b)b.remove();return}if(b)return;b=document.createElement('button');b.id='modb';b.className='btn-ic';b.title='Modération';b.setAttribute('aria-label','Modération');b.innerHTML=I('shield');b.onclick=modOpen;const c=$('#helpb');c.parentNode.insertBefore(b,c)}
+function modBtn(){let b=$('#modb');if(!document.getElementById('mpbcss')){const s=document.createElement('style');s.id='mpbcss';s.textContent='#modb{position:relative}#modb .mpb{position:absolute;top:-4px;right:-4px;min-width:18px;height:18px;padding:0 4px;border-radius:9px;background:#e5484d;color:#fff;font:800 11px/18px Sora,sans-serif;font-style:normal;text-align:center;box-shadow:0 0 0 2px #0a222a}';document.head.appendChild(s)}if(mpRole==='player'){if(b)b.remove();return}if(b)return;b=document.createElement('button');b.id='modb';b.className='btn-ic';b.title='Modération';b.setAttribute('aria-label','Modération');b.innerHTML=I('shield');b.onclick=modOpen;const c=$('#helpb');c.parentNode.insertBefore(b,c)}
 async function modOpen(){$('#modal').hidden=false;$('#mbox').innerHTML='<div class="mcont"><h2>Modération</h2><p class="muted">Chargement…</p></div>';
  let d;try{const r=await fetch('/api/mod',{headers:authHdr()});d=await r.json();if(!r.ok)throw new Error(d.error)}catch(e){$('#mbox').innerHTML=`<div class="mcont"><h2>Modération</h2><div class="warn">${esc(e.message||'Erreur')}</div><button class="btn" onclick="document.getElementById('modal').hidden=true">Fermer</button></div>`;return}
  const S=d.stats;const ago=t=>{if(!t)return '—';const m=(Date.now()-t)/60000;return m<1?'à l’instant':m<60?Math.round(m)+' min':m<1440?Math.round(m/60)+' h':Math.round(m/1440)+' j'};
