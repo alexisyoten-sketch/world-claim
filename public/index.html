@@ -1177,7 +1177,7 @@ function income(){const mult=(1+Math.min(.5,((state.fac?.mem||1)-1)*.02))*(isPre
  const mb=state.member&&bot(state.member);const ct=Math.max(citizenTax(),mb?(mb.tax??15)/100:0);w*=1-ct;o*=1-ct;fe*=1-ct;m+=taxRevenue();
  return {wheat:w,oil:o,money:m,iron:fe}}
 const bcost=(k,l)=>Math.round(B[k].cost*Math.pow(1.8,l-1)*(k==='fort'&&law('fort')?.7:1));
-const BTF=[.003,.008,.02,.045,.09,.16,.26];const btime=(k,l)=>B[k].h*Math.pow(1.4,l-1)*(BTF[l-1]||.4)*(early()>2?.3:early()>1?.5:1);
+const BTF=[.03,.06,.12,.2,.3,.4,.5];const btime=(k,l)=>B[k].h*Math.pow(1.4,l-1)*(BTF[l-1]||.6)*(early()>2?.6:early()>1?.8:1);
 const early=()=>state.t<32?5:state.t<80?2:1;
 function canPlace(i,k){const z=Z[i];if(k==='champ'&&i===state.home&&!champs())return true;const t=B[k].ter;if(t==='coast')return !!z.co;return [...z.k].some(c=>t.includes(c))}
 function allZ(){const z=myZones();if(state.citizen!=null&&state.home!=null&&!z.includes(state.home))z.push(state.home);return z}
