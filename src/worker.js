@@ -40,6 +40,12 @@ async function ensureSchema(db) {
     db.prepare(`CREATE TABLE IF NOT EXISTS alliances (a TEXT NOT NULL, b TEXT NOT NULL, status TEXT NOT NULL, t INTEGER, PRIMARY KEY (a, b))`),
     db.prepare(`CREATE TABLE IF NOT EXISTS moves (uid TEXT PRIMARY KEY, data TEXT NOT NULL, until INTEGER NOT NULL)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS sbattles (uid TEXT PRIMARY KEY, data TEXT NOT NULL, until INTEGER NOT NULL)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS papers (uid TEXT PRIMARY KEY, name TEXT, motto TEXT, color TEXT, t INTEGER)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS articles (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, paper TEXT, cat TEXT, title TEXT, body TEXT, img TEXT, imgok INTEGER DEFAULT 0, t INTEGER)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS avotes (aid INTEGER, uid TEXT, v INTEGER, PRIMARY KEY (aid, uid))`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS acoms (id INTEGER PRIMARY KEY AUTOINCREMENT, aid INTEGER, uid TEXT, txt TEXT, t INTEGER)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS psubs (uid TEXT, paper TEXT, PRIMARY KEY (uid, paper))`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS forced (uid TEXT PRIMARY KEY, name TEXT, fac TEXT)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS cvotes (cid INTEGER, uid TEXT, yes INTEGER, PRIMARY KEY (cid, uid))`),
   ]);
   try { await db.prepare(`ALTER TABLE players ADD COLUMN fill INTEGER DEFAULT 0`).run(); } catch (e) {}
@@ -214,6 +220,61 @@ async function handleApi(req, env, url, deps = {}) {
     }
   }
 
+  if (path.startsWith('/api/press')) {
+    if (user.banned) return json({ user: publicUser(user) }, 403);
+    const isModP = ADMIN_EMAILS.includes((user.email || '').toLowerCase()) || !!(await db.prepare(`SELECT 1 FROM mods WHERE email = ?`).bind((user.email || '').toLowerCase()).first());
+    if (path === '/api/press' && req.method === 'GET') {
+      const papers = (await db.prepare(`SELECT p.uid, p.name, p.motto, p.color, (SELECT COUNT(*) FROM psubs s WHERE s.paper = p.uid) subs, (SELECT COUNT(*) FROM articles a WHERE a.paper = p.uid) arts, (SELECT 1 FROM psubs s WHERE s.paper = p.uid AND s.uid = ?) mine FROM papers p ORDER BY subs DESC, p.t`).bind(user.id).all()).results || [];
+      const arts = (await db.prepare(`SELECT a.id, a.uid, a.paper, a.cat, a.title, a.body, CASE WHEN a.imgok = 1 OR a.uid = ? THEN a.img ELSE NULL END img, a.imgok, a.t, pl.name, (SELECT COUNT(*) FROM avotes v WHERE v.aid = a.id AND v.v = 1) likes, (SELECT COUNT(*) FROM avotes v WHERE v.aid = a.id AND v.v = -1) dis, (SELECT v FROM avotes v WHERE v.aid = a.id AND v.uid = ?) my FROM articles a LEFT JOIN players pl ON pl.uid = a.uid ORDER BY a.id DESC LIMIT 80`).bind(user.id, user.id).all()).results || [];
+      const ids = arts.map(a => a.id);
+      const coms = ids.length ? ((await db.prepare(`SELECT c.id, c.aid, c.uid, c.txt, c.t, pl.name FROM acoms c LEFT JOIN players pl ON pl.uid = c.uid WHERE c.aid >= ? ORDER BY c.id`).bind(Math.min(...ids)).all()).results || []) : [];
+      return json({ me: user.id, mod: isModP, papers, articles: arts, coms });
+    }
+    if (req.method !== 'POST') return json({ error: 'Méthode' }, 405);
+    const b = await req.json().catch(() => ({}));
+    if (path === '/api/press/paper') {
+      const name = String(b.name || '').trim().slice(0, 40); if (!name) return json({ error: 'Nom manquant.' }, 400);
+      const color = /^#[0-9a-f]{6}$/i.test(b.color || '') ? b.color : '#3f5f8a';
+      await db.prepare(`INSERT INTO papers (uid, name, motto, color, t) VALUES (?, ?, ?, ?, ?) ON CONFLICT(uid) DO UPDATE SET name = excluded.name, motto = excluded.motto, color = excluded.color`).bind(user.id, name, String(b.motto || '').slice(0, 80), color, now).run();
+      return json({ ok: true });
+    }
+    if (path === '/api/press/article') {
+      const title = String(b.title || '').trim().slice(0, 90), body = String(b.body || '').trim().slice(0, 3000);
+      if (!title || !body) return json({ error: 'Titre et texte obligatoires.' }, 400);
+      const last = await db.prepare(`SELECT t FROM articles WHERE uid = ? ORDER BY id DESC LIMIT 1`).bind(user.id).first();
+      if (last && now - last.t < 60000) return json({ error: 'Attends une minute entre deux articles.' }, 429);
+      const hasP = await db.prepare(`SELECT 1 FROM papers WHERE uid = ?`).bind(user.id).first();
+      let img = String(b.img || ''); if (!/^data:image\/(png|jpeg|webp|gif);base64,/.test(img) || img.length > MAX_IMG) img = '';
+      await db.prepare(`INSERT INTO articles (uid, paper, cat, title, body, img, imgok, t) VALUES (?, ?, ?, ?, ?, ?, 0, ?)`).bind(user.id, hasP ? user.id : '', String(b.cat || 'Politique').slice(0, 30), title, body, img || null, now).run();
+      if (img) { const a = await db.prepare(`SELECT MAX(id) id FROM articles WHERE uid = ?`).bind(user.id).first(); await db.prepare(`INSERT INTO media (uid, kind, data, status, t) VALUES (?, ?, ?, 'pending', ?)`).bind(user.id, 'art:' + a.id, img, now).run(); }
+      return json({ ok: true });
+    }
+    if (path === '/api/press/vote') {
+      const v = b.v === 'up' ? 1 : b.v === 'dn' ? -1 : 0;
+      if (!v) await db.prepare(`DELETE FROM avotes WHERE aid = ? AND uid = ?`).bind(b.id | 0, user.id).run();
+      else await db.prepare(`INSERT INTO avotes (aid, uid, v) VALUES (?, ?, ?) ON CONFLICT(aid, uid) DO UPDATE SET v = excluded.v`).bind(b.id | 0, user.id, v).run();
+      return json({ ok: true });
+    }
+    if (path === '/api/press/com') {
+      const txt = String(b.txt || '').trim().slice(0, 280); if (!txt) return json({ error: 'Commentaire vide.' }, 400);
+      await db.prepare(`INSERT INTO acoms (aid, uid, txt, t) VALUES (?, ?, ?, ?)`).bind(b.id | 0, user.id, txt, now).run();
+      return json({ ok: true });
+    }
+    if (path === '/api/press/sub') {
+      const pp = String(b.paper || '');
+      if (b.on) await db.prepare(`INSERT OR IGNORE INTO psubs (uid, paper) VALUES (?, ?)`).bind(user.id, pp).run();
+      else await db.prepare(`DELETE FROM psubs WHERE uid = ? AND paper = ?`).bind(user.id, pp).run();
+      return json({ ok: true });
+    }
+    if (path === '/api/press/del') {
+      const a = await db.prepare(`SELECT uid FROM articles WHERE id = ?`).bind(b.id | 0).first();
+      if (!a) return json({ error: 'Introuvable.' }, 404);
+      if (a.uid !== user.id && !isModP) return json({ error: 'Interdit.' }, 403);
+      await db.batch([db.prepare(`DELETE FROM articles WHERE id = ?`).bind(b.id | 0), db.prepare(`DELETE FROM acoms WHERE aid = ?`).bind(b.id | 0), db.prepare(`DELETE FROM avotes WHERE aid = ?`).bind(b.id | 0)]);
+      return json({ ok: true });
+    }
+  }
+
   if (path.startsWith('/api/ref')) {
     if (user.banned) return json({ user: publicUser(user) }, 403);
     const RW = { join: 0, l5: 5, l10: 10 };
@@ -372,7 +433,9 @@ async function handleApi(req, env, url, deps = {}) {
     let changed = false;
     const p = b.prof || {};
     const cur = await db.prepare(`SELECT name, fac, color, lvl, home, fill FROM players WHERE uid = ?`).bind(user.id).first();
+    const fo = await db.prepare(`SELECT name, fac FROM forced WHERE uid = ?`).bind(user.id).first();
     const nv = { name: String(p.name || '').slice(0, 24), fac: String(p.fac || '').slice(0, 40), color: /^#[0-9a-f]{6}$/i.test(p.color || '') ? p.color : '#8e9aad', lvl: Math.max(1, Math.min(999, p.lvl | 0)), home: Number.isInteger(p.home) ? p.home : null };
+    if (fo) { if (fo.name) { if (nv.name === fo.name) fo.okn = 1; nv.name = fo.name; } else fo.okn = 1; if (fo.fac) { if (!nv.fac || nv.fac === fo.fac) fo.okf = 1; if (nv.fac) nv.fac = fo.fac; } else fo.okf = 1; if (fo.okn && fo.okf) await db.prepare(`DELETE FROM forced WHERE uid = ?`).bind(user.id).run(); }
     if (!cur || cur.name !== nv.name || cur.fac !== nv.fac || cur.color !== nv.color || cur.home !== nv.home) changed = true;
     const fill = p.fill ? 1 : 0;
     if (cur && (cur.fill | 0) !== fill) changed = true;
@@ -402,7 +465,7 @@ async function handleApi(req, env, url, deps = {}) {
     const stmts = Object.entries(gar).slice(0, 500).map(([z, g]) => db.prepare(`UPDATE zones SET g = ? WHERE z = ? AND uid = ?`).bind(Math.max(0, Math.min(1e7, g | 0)), z | 0, user.id));
     if (stmts.length) await db.batch(stmts);
     if (changed) await bump();
-    return json({ ok: true, conflicts, v: await ver() });
+    return json({ ok: true, conflicts, v: await ver(), forced: fo ? { name: fo.name, fac: fo.fac } : null });
   }
 
   if (path === '/api/chat' && req.method === 'GET') {
@@ -452,9 +515,10 @@ async function handleApi(req, env, url, deps = {}) {
         zones: await one(`SELECT COUNT(*) n FROM zones`),
         msgs24: await one(`SELECT COUNT(*) n FROM chat WHERE t > ?`, now - day),
       };
-      const recent = (await db.prepare(`SELECT u.name, u.email, u.created, u.banned, p.seen, p.lvl, p.fac, (SELECT COUNT(*) FROM zones z WHERE z.uid = u.id) zones FROM users u LEFT JOIN players p ON p.uid = u.id ORDER BY u.created DESC LIMIT 40`).all()).results || [];
+      const recent = (await db.prepare(`SELECT u.id uid, u.name gname, p.name, u.email, u.created, u.banned, u.ban_reason, p.seen, p.lvl, p.fac, (SELECT COUNT(*) FROM zones z WHERE z.uid = u.id) zones, (SELECT COUNT(DISTINCT b.user_id) FROM user_ips a JOIN user_ips b ON a.ip = b.ip WHERE a.user_id = u.id AND b.user_id != u.id) shared, (SELECT COUNT(*) FROM chat c WHERE c.uid = u.id) msgs FROM users u LEFT JOIN players p ON p.uid = u.id ORDER BY COALESCE(p.seen, u.created) DESC LIMIT 300`).all()).results || [];
       const mods = isAdmin ? ((await db.prepare(`SELECT email, added FROM mods ORDER BY added`).all()).results || []) : null;
-      return json({ role: isAdmin ? 'admin' : 'mod', pending: pend, stats, recent: recent.map(r => ({ ...r, email: isAdmin ? r.email : undefined })), mods });
+      const lastChat = (await db.prepare(`SELECT id, uid, name, txt, t FROM chat ORDER BY id DESC LIMIT 30`).all()).results || [];
+      return json({ role: isAdmin ? 'admin' : 'mod', pending: pend, stats, recent: recent.map(r => ({ ...r, email: isAdmin ? r.email : undefined, gname: isAdmin ? r.gname : undefined, admin: ADMIN_EMAILS.includes(String(r.email || '').toLowerCase()) })), mods, chat: lastChat });
     }
     if (path === '/api/mod/decide' && req.method === 'POST') {
       const b = await req.json().catch(() => ({}));
@@ -462,11 +526,57 @@ async function handleApi(req, env, url, deps = {}) {
       if (!m) return json({ error: 'Déjà traité.' }, 404);
       if (b.ok) {
         await db.prepare(`UPDATE media SET status = 'approved', by = ? WHERE id = ?`).bind(user.email, m.id).run();
-        await db.prepare(`UPDATE players SET ${m.kind === 'flag' ? 'flag' : 'img'} = ? WHERE uid = ?`).bind(m.data, m.uid).run();
+        if (String(m.kind).startsWith('art:')) await db.prepare(`UPDATE articles SET imgok = 1 WHERE id = ?`).bind(+String(m.kind).slice(4)).run();
+        else await db.prepare(`UPDATE players SET ${m.kind === 'flag' ? 'flag' : 'img'} = ? WHERE uid = ?`).bind(m.data, m.uid).run();
         await bump();
       } else {
         await db.prepare(`UPDATE media SET status = 'rejected', by = ? WHERE id = ?`).bind(user.email, m.id).run();
       }
+      return json({ ok: true });
+    }
+
+    if (path === '/api/mod/rename' && req.method === 'POST') {
+      const b = await req.json().catch(() => ({}));
+      const uid = String(b.uid || '');
+      const pl = await db.prepare(`SELECT name, fac FROM players WHERE uid = ?`).bind(uid).first();
+      if (!pl) return json({ error: 'Joueur introuvable.' }, 404);
+      const name = b.name != null ? String(b.name).trim().slice(0, 24) : null, fac = b.fac != null ? String(b.fac).trim().slice(0, 40) : null;
+      if (name === '' || (fac === '' && pl.fac)) return json({ error: 'Nom vide.' }, 400);
+      const cur = await db.prepare(`SELECT name, fac FROM forced WHERE uid = ?`).bind(uid).first();
+      await db.prepare(`INSERT INTO forced (uid, name, fac) VALUES (?, ?, ?) ON CONFLICT(uid) DO UPDATE SET name = excluded.name, fac = excluded.fac`).bind(uid, name ?? (cur && cur.name) ?? null, fac ?? (cur && cur.fac) ?? null).run();
+      if (name) await db.prepare(`UPDATE players SET name = ? WHERE uid = ?`).bind(name, uid).run();
+      if (fac) await db.prepare(`UPDATE players SET fac = ? WHERE uid = ?`).bind(fac, uid).run();
+      await bump();
+      return json({ ok: true });
+    }
+    if (path === '/api/mod/ban' && req.method === 'POST') {
+      const b = await req.json().catch(() => ({}));
+      const uid = String(b.uid || '');
+      const u = await db.prepare(`SELECT email FROM users WHERE id = ?`).bind(uid).first();
+      if (!u) return json({ error: 'Joueur introuvable.' }, 404);
+      if (ADMIN_EMAILS.includes(String(u.email || '').toLowerCase())) return json({ error: 'Impossible de bannir l’administrateur.' }, 400);
+      if (!isAdmin && (await db.prepare(`SELECT 1 FROM mods WHERE email = ?`).bind(String(u.email || '').toLowerCase()).first())) return json({ error: 'Seul l’administrateur peut bannir un modérateur.' }, 403);
+      if (b.on) {
+        const reason = String(b.reason || 'Banni par la modération.').slice(0, 200);
+        await db.batch([
+          db.prepare(`UPDATE users SET banned = 1, ban_reason = ?, ban_at = ? WHERE id = ?`).bind(reason, now, uid),
+          db.prepare(`DELETE FROM zones WHERE uid = ?`).bind(uid),
+          db.prepare(`DELETE FROM moves WHERE uid = ?`).bind(uid),
+          db.prepare(`DELETE FROM sbattles WHERE uid = ?`).bind(uid),
+          db.prepare(`DELETE FROM members WHERE uid = ? OR chief = ?`).bind(uid, uid),
+          db.prepare(`DELETE FROM alliances WHERE a = ? OR b = ?`).bind(uid, uid),
+          db.prepare(`UPDATE players SET fac = '', home = NULL WHERE uid = ?`).bind(uid),
+        ]);
+        if (b.wipe) await db.prepare(`DELETE FROM chat WHERE uid = ?`).bind(uid).run();
+      } else {
+        await db.prepare(`UPDATE users SET banned = 0, ban_reason = NULL, ban_at = NULL WHERE id = ?`).bind(uid).run();
+      }
+      await bump();
+      return json({ ok: true });
+    }
+    if (path === '/api/mod/chatdel' && req.method === 'POST') {
+      const b = await req.json().catch(() => ({}));
+      await db.prepare(`DELETE FROM chat WHERE id = ?`).bind(b.id | 0).run();
       return json({ ok: true });
     }
     if (path === '/api/mod/mods' && req.method === 'POST') {
