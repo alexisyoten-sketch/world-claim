@@ -97,6 +97,43 @@ async function checkIp(db, user, ip, now) {
   return user;
 }
 
+// Fait avancer côté serveur les batailles dont l'attaquant n'est plus connecté (même règle de combat que le jeu).
+async function advanceBattles(db, now) {
+  const STALE = 20000, STEP = 900000; // 0,25 h de jeu = 15 min réelles
+  const rows = (await db.prepare(`SELECT uid, data FROM sbattles`).all()).results || [];
+  for (const r of rows) {
+    let list; try { list = JSON.parse(r.data); } catch (e) { continue; }
+    let changed = false; const keep = [];
+    for (const x of list) {
+      if (now - (x.at || now) < STALE) { keep.push(x); continue; }
+      const until = Math.min(now, x.r1);
+      let n = Math.floor((until - x.at) / STEP), ended = false;
+      while (n-- > 0) {
+        const A = x.A, D = x.D;
+        const fa = Math.min(.45, .35 * D / Math.max(A, 1) * .25), fd = Math.min(.45, .35 * A / Math.max(D, 1) * .25);
+        x.A *= 1 - fa; x.sa *= 1 - fa; x.D *= 1 - fd; x.sd *= 1 - fd; x.at += STEP; changed = true;
+        if (x.sa < .5 || x.sd < .5) { ended = true; break; }
+      }
+      if (!ended && now >= x.r1) ended = true;
+      if (!ended) { keep.push(x); continue; }
+      changed = true;
+      const win = (x.sd < .5 || x.A > x.D * 1.0001) && x.sa >= .5;
+      if (win) {
+        const row = await db.prepare(`SELECT uid FROM zones WHERE z = ?`).bind(x.z).first();
+        if (!row || row.uid === x.d0 || (!x.d0)) {
+          await db.prepare(`INSERT INTO zones (z, uid, g, t) VALUES (?, ?, ?, ?) ON CONFLICT(z) DO UPDATE SET uid = excluded.uid, g = excluded.g, t = excluded.t`).bind(x.z, r.uid, Math.max(1, Math.round(x.sa)), now).run();
+        }
+      } else if (x.d0) {
+        await db.prepare(`UPDATE zones SET g = ? WHERE z = ? AND uid = ?`).bind(Math.max(1, Math.round(x.sd)), x.z, x.d0).run();
+      }
+      await db.prepare(`INSERT INTO world_meta (k, v) VALUES ('v', 1) ON CONFLICT(k) DO UPDATE SET v = v + 1`).run();
+    }
+    if (!changed) continue;
+    if (keep.length) await db.prepare(`UPDATE sbattles SET data = ?, until = ? WHERE uid = ?`).bind(JSON.stringify(keep), Math.max(...keep.map(x => x.r1)), r.uid).run();
+    else await db.prepare(`DELETE FROM sbattles WHERE uid = ?`).bind(r.uid).run();
+  }
+}
+
 async function handleApi(req, env, url, deps = {}) {
   const db = env.DB;
   await ensureSchema(db);
@@ -320,6 +357,7 @@ async function handleApi(req, env, url, deps = {}) {
     for (const r of al) { const o = r.a === user.id ? r.b : r.a; if (r.status === 'ok') ally.ok.push(o); else if (r.b === user.id) ally.inc.push(o); else ally.out.push(o); }
     const mvr = (await db.prepare(`SELECT uid, data FROM moves WHERE until > ? AND uid != ?`).bind(now, user.id).all()).results || [];
     const mv = mvr.map(r => ({ uid: r.uid, list: JSON.parse(r.data) }));
+    await advanceBattles(db, now);
     const btr = (await db.prepare(`SELECT uid, data FROM sbattles WHERE until > ? AND uid != ?`).bind(now, user.id).all()).results || [];
     const bt = btr.map(r => ({ uid: r.uid, list: JSON.parse(r.data) }));
     const pend = isMod ? (((await db.prepare(`SELECT COUNT(*) n FROM media WHERE status = 'pending'`).first()) || {}).n || 0) : 0;
@@ -345,7 +383,7 @@ async function handleApi(req, env, url, deps = {}) {
       else await db.prepare(`DELETE FROM moves WHERE uid = ?`).bind(user.id).run();
     }
     if (Array.isArray(b.bt)) {
-      const list = b.bt.slice(0, 50).map(x => ({ id: x.id | 0, z: x.z | 0, d0: x.d0 ? String(x.d0).slice(0, 80) : null, sa: Math.max(0, x.sa | 0), sd: Math.max(0, x.sd | 0), A: Math.max(0, +x.A || 0), D: Math.max(0, +x.D || 0), r0: +x.r0 || now, r1: +x.r1 || now })).filter(x => x.r1 > now && x.r1 - now < 7 * 86400000);
+      const list = b.bt.slice(0, 50).map(x => ({ id: x.id | 0, z: x.z | 0, d0: x.d0 ? String(x.d0).slice(0, 80) : null, sa: Math.max(0, x.sa | 0), sd: Math.max(0, x.sd | 0), A: Math.max(0, +x.A || 0), D: Math.max(0, +x.D || 0), r0: +x.r0 || now, r1: +x.r1 || now, at: now })).filter(x => x.r1 > now && x.r1 - now < 7 * 86400000);
       if (list.length) await db.prepare(`INSERT INTO sbattles (uid, data, until) VALUES (?, ?, ?) ON CONFLICT(uid) DO UPDATE SET data = excluded.data, until = excluded.until`).bind(user.id, JSON.stringify(list), Math.max(...list.map(x => x.r1))).run();
       else await db.prepare(`DELETE FROM sbattles WHERE uid = ?`).bind(user.id).run();
     }
