@@ -670,7 +670,8 @@ async function handleApi(req, env, url, deps = {}) {
     await db.prepare(`DELETE FROM mktrades WHERE id < (SELECT MAX(id) - 3000 FROM mktrades)`).run();
     const old = await db.prepare(`SELECT sold FROM mkpay WHERE uid = ?`).bind(l.uid).first();
     let sold = []; try { sold = JSON.parse((old && old.sold) || '[]'); } catch (e) {}
-    sold.push({ k: l.k, q, p: l.p }); sold = sold.slice(-30);
+    const buyer = await db.prepare(`SELECT name FROM players WHERE uid = ?`).bind(user.id).first();
+    sold.push({ k: l.k, q, p: l.p, by: (buyer && buyer.name) || 'Un joueur', uid: user.id }); sold = sold.slice(-30);
     await db.prepare(`INSERT INTO mkpay (uid, amt, sold) VALUES (?, ?, ?) ON CONFLICT(uid) DO UPDATE SET amt = amt + excluded.amt, sold = excluded.sold`).bind(l.uid, cost, JSON.stringify(sold)).run();
     return json({ ok: true, k: l.k, q, cost });
   }

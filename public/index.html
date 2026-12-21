@@ -155,6 +155,12 @@ input[type=range]{width:100%;accent-color:var(--acc);height:28px}
 .auth-box{max-width:420px;width:100%;background:#0e2a33;border:1px solid var(--line);border-radius:18px;padding:24px;color:var(--ink);text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.5)}
 .auth-box .lg{justify-content:center}.auth-box h2{font:800 21px Sora,sans-serif;margin:12px 0 6px}.auth-box ul{padding-left:18px;font-size:14px;line-height:1.5}.auth-box p{font-size:14px;line-height:1.45}
 .auth-priv{display:block;margin:12px auto 0;color:var(--mute);font-size:12.5px}
+#salepop{position:fixed;inset:0;z-index:320;display:grid;place-items:center;background:rgba(4,14,18,.6);backdrop-filter:blur(3px);padding:16px;animation:spf .2s}#salepop[hidden]{display:none}
+.spbox{width:min(400px,100%);background:#0e2a33;border:1.5px solid #ff8a3a;border-radius:20px;padding:22px;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.55),0 0 40px rgba(255,122,26,.25);animation:spp .35s cubic-bezier(.2,1.4,.4,1)}
+.spbox h2{margin:6px 0 0;font-size:24px}.spic{width:58px;height:58px;margin:0 auto;border-radius:50%;background:#ff7a1a;display:grid;place-items:center}.spic .i{width:30px;height:30px;color:#0a222a}
+.sprow{display:flex;align-items:center;gap:10px;text-align:left;padding:9px 10px;border-radius:12px;background:rgba(255,255,255,.05);margin-bottom:6px}.sprow>.i{width:26px;height:26px;color:var(--acc)}.spm{color:#4cc38a;white-space:nowrap}
+.sptot{margin:12px 0 14px;font-size:17px}.sptot b{color:#4cc38a;font-size:22px}
+@keyframes spp{from{transform:scale(.7);opacity:0}to{transform:none;opacity:1}}@keyframes spf{from{opacity:0}}
 .auth-g2{position:relative;width:min(340px,100%);height:56px;margin:0 auto}
 .gfake{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;gap:12px;border-radius:99px;background:linear-gradient(180deg,#ffffff,#eef2f5);color:#1f2a30;font:800 16px Inter,system-ui,sans-serif;letter-spacing:.1px;box-shadow:0 0 0 1.5px rgba(255,255,255,.9),0 10px 28px rgba(255,122,26,.28),0 4px 0 #c9d3d9;transition:transform .15s,box-shadow .15s;pointer-events:none}
 .gfake svg{flex:none;background:#fff;border-radius:50%;padding:5px;width:34px;height:34px;box-shadow:0 1px 4px rgba(0,0,0,.15)}
@@ -2889,8 +2895,12 @@ function mpDmView(){const us=Object.keys(mpDm).filter(u=>mpDm[u].length||u===mpD
  else h+=`<div class="muted" style="padding:20px;text-align:center">Choisis une conversation.</div>`;
  return h+`</div></div>`}
 
+function salePop(S,pay,tx){let g=$('#salepop');if(!g){g=document.createElement('div');g.id='salepop';document.body.appendChild(g)}
+ const rows=S.slice(-6).reverse().map(x=>`<div class="sprow">${I(MKB[x.k].ic)}<div class="grow"><b>${unitN(x.k,x.q)} ${esc(MKB[x.k].n.toLowerCase())}</b><div class="muted" style="font-size:12.5px">acheté par ${x.uid?`<button class="who" data-whou="${esc(x.uid)}" style="padding:0;display:inline-flex">${esc(x.by||'un joueur')}</button>`:esc(x.by||'un joueur')} · ${fmt(x.p)} $ l’unité</div></div><b class="spm">+${fmt(x.q*x.p)} $</b></div>`).join('');
+ g.innerHTML=`<div class="spbox"><div class="spic">${I('cart')}</div><h2>Vente réussie !</h2><p class="muted" style="margin:2px 0 12px">${S.length>1?'Des joueurs t’ont acheté :':'Un joueur t’a acheté :'}</p>${rows}${S.length>6?`<div class="muted" style="font-size:12px">+ ${S.length-6} autre${S.length-6>1?'s':''} vente${S.length-6>1?'s':''}</div>`:''}<div class="sptot">Tu gagnes <b>+${fmt(Math.round(pay-tx))} $</b>${tx>0?`<div class="muted" style="font-size:12px;font-weight:500">dont ${fmt(Math.round(tx))} $ d’impôts versés à ton chef</div>`:''}</div><button class="btn pri wide" id="spok">Super !</button></div>`;
+ g.hidden=false;$('#spok').onclick=()=>{g.hidden=true};g.onclick=e=>{const w=e.target.closest('[data-whou]');if(w){g.hidden=true;mpWho(w.dataset.whou)}else if(e.target===g)g.hidden=true}}
 async function mpMkLoad(){if(!mpOn||!authTok||!mpMe)return;try{const r=await fetch('/api/market',{headers:authHdr()});if(!r.ok)return;const d=await r.json();
- if(d.pay>0){const tx=d.pay*taxRate();state.money+=d.pay-tx;if(tx>0)mpTaxPay(tx);const S=d.sold||[];toast(`${I('cart')} Vendu à des joueurs : ${S.slice(0,3).map(x=>unitN(x.k,x.q)+' '+MKB[x.k].n.toLowerCase()).join(', ')}${S.length>3?'…':''} · <b>+${fmt(Math.round(d.pay-tx))} $</b>`,'good','v:market');sfx('coin');hud()}
+ if(d.pay>0){const tx=d.pay*taxRate();state.money+=d.pay-tx;if(tx>0)mpTaxPay(tx);salePop(d.sold||[],d.pay,tx);sfx('coin');hud()}
  const ch=JSON.stringify([d.list,d.ref])!==JSON.stringify([mpMk.list,mpMk.ref]);mpMk.list=d.list||[];mpMk.ref=d.ref||{};mpMk.hist=d.hist||{};if(ch&&view==='market'){lastHTML='';render()}}catch(e){}}
 async function mpMkList(k,n,pu){n=Math.max(1,Math.floor(n||1));pu=Math.max(1,Math.round(pu||mprice(k)));const have=haveOf(k);if(have<1){toast('Tu n’en as pas.','bad');return}n=Math.min(n,have);if(mpMkBusy)return;mpMkBusy=true;
  try{const r=await fetch('/api/market/list',{method:'POST',headers:authHdr(),body:JSON.stringify({k,q:n,p:pu})});const d=await r.json().catch(()=>({}));if(!r.ok){toast(d.error||'Offre non publiée.','bad');return}
