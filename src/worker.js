@@ -525,10 +525,10 @@ async function handleApi(req, env, url, deps = {}) {
     const ally = { ok: [], inc: [], out: [] };
     for (const r of al) { const o = r.a === user.id ? r.b : r.a; if (r.status === 'ok') ally.ok.push(o); else if (r.b === user.id) ally.inc.push(o); else ally.out.push(o); }
     const mvr = (await db.prepare(`SELECT uid, data FROM moves WHERE until > ? AND uid != ?`).bind(now, user.id).all()).results || [];
-    const mv = mvr.map(r => ({ uid: r.uid, list: JSON.parse(r.data).filter(m => m.kind !== 'scout') }));
+    const mv = mvr.map(r => ({ uid: r.uid, list: JSON.parse(r.data).filter(m => m.kind !== 'scout' && (m.r1 > now || (m.kind === 'missile' && m.r1 > now - 5000))) })).filter(e => e.list.length);
     await advanceBattles(db, now);
     const btr = (await db.prepare(`SELECT uid, data FROM sbattles WHERE until > ? AND uid != ?`).bind(now, user.id).all()).results || [];
-    const bt = btr.map(r => ({ uid: r.uid, list: JSON.parse(r.data) }));
+    const bt = btr.map(r => ({ uid: r.uid, list: JSON.parse(r.data).filter(x => x.r1 > now) })).filter(e => e.list.length);
     const sk = ((await db.prepare(`SELECT id, z, nuke, by, target FROM strikes WHERE t > ? ORDER BY id DESC LIMIT 30`).bind(now - 90000).all()).results || []).map(s => ({ ...s, nuke: !!s.nuke }));
     const mysk = ((await db.prepare(`SELECT id, z, nuke, by FROM strikes WHERE target = ? AND applied = 0 ORDER BY id LIMIT 20`).bind(user.id).all()).results || []).map(s => ({ ...s, nuke: !!s.nuke }));
     const pend = isMod ? (((await db.prepare(`SELECT COUNT(*) n FROM media WHERE status = 'pending'`).first()) || {}).n || 0) : 0;
