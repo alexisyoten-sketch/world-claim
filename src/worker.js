@@ -47,6 +47,7 @@ async function ensureSchema(db) {
     db.prepare(`CREATE TABLE IF NOT EXISTS psubs (uid TEXT, paper TEXT, PRIMARY KEY (uid, paper))`),
     db.prepare(`CREATE TABLE IF NOT EXISTS forced (uid TEXT PRIMARY KEY, name TEXT, fac TEXT)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS strikes (id INTEGER PRIMARY KEY AUTOINCREMENT, z INTEGER, nuke INTEGER, by TEXT, target TEXT, t INTEGER, applied INTEGER DEFAULT 0)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS modlog (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, kind TEXT, txt TEXT, t INTEGER)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS cvotes (cid INTEGER, uid TEXT, yes INTEGER, PRIMARY KEY (cid, uid))`),
   ]);
   try { await db.prepare(`ALTER TABLE players ADD COLUMN fill INTEGER DEFAULT 0`).run(); } catch (e) {}
@@ -105,6 +106,34 @@ async function checkIp(db, user, ip, now) {
 }
 
 // Fait avancer côté serveur les batailles dont l'attaquant n'est plus connecté (même règle de combat que le jeu).
+// ---------- Modération automatique : insultes et mots interdits ----------
+const BAD_EXACT = new Set(('con cons conne connes pd pds fdp ntm tg tgl nique niquer niques bite bites chatte pute putes salope salopes salaud salauds batard batards bâtard ' +
+  'merde merdes merdeux encule encules enculee connard connards connasse connasses couille couilles branleur branleuse abruti abrutis abrutie debile debiles cretin cretins cretine ' +
+  'mongol mongols mongole attarde attardes attardee gogol gogols pouffiasse petasse petasses garce garces tapette tapettes tafiole tarlouze pede pedes negro negros negre negres negresse ' +
+  'bougnoule bougnoules youpin youpins bicot bicots chinetoque niakoue enfoire enfoires trouduc emmerdeur emmerdeuse ' +
+  'fuck fucking fucker fuckers shit bitch bitches asshole assholes cunt cunts dick dicks motherfucker nigger niggers nigga niggas faggot faggots fag fags retard retards whore whores slut sluts bastard bastards').split(' '));
+const BAD_PREFIX = ['encul', 'connard', 'connass', 'salop', 'putain', 'fuck', 'nigg', 'fagg', 'motherf', 'bougnoul', 'pouffias', 'enfoir', 'pedale', 'negr', 'youpin', 'tarlouz'];
+const BAD_PHRASE = ['fils de pute', 'ta gueule', 'ta mere la', 'nique ta mere', 'ntm', 'va te faire', 'sale noir', 'sale arabe', 'sale juif', 'sale race', 'suce ma', 'kill yourself', 'suicide toi', 'tue toi'];
+function normTxt(s) {
+  return String(s).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[0]/g, 'o').replace(/[1!|]/g, 'i').replace(/3/g, 'e').replace(/[4@]/g, 'a').replace(/[5$]/g, 's').replace(/7/g, 't')
+    .replace(/(.)\1{2,}/g, '$1$1');
+}
+function isBadTok(w) { if (!w) return false; const d = w.replace(/(.)\1+/g, '$1'); return BAD_EXACT.has(w) || BAD_EXACT.has(d) || BAD_PREFIX.some(p => w.startsWith(p) || d.startsWith(p)); }
+// renvoie { bad: nombre de mots interdits, clean: texte masqué }
+function filterText(s) {
+  const src = String(s || ''); let bad = 0;
+  const n = normTxt(src).replace(/[^a-z\s]/g, ' ').replace(/\s+/g, ' ').trim();
+  for (const ph of BAD_PHRASE) if ((' ' + n + ' ').includes(' ' + ph + ' ')) bad++;
+  // lettres isolées collées (p u t e)
+  const singles = n.split(' ').reduce((acc, w) => { if (w.length === 1) acc.cur += w; else { if (acc.cur.length > 2) acc.out.push(acc.cur); acc.cur = ''; } return acc; }, { cur: '', out: [] });
+  if (singles.cur.length > 2) singles.out.push(singles.cur);
+  for (const w of singles.out) if (isBadTok(w)) bad++;
+  const clean = src.replace(/[^\s.,;:!?()"«»'’\-]+/g, tok => { const w = normTxt(tok).replace(/[^a-z]/g, ''); if (isBadTok(w)) { bad++; return tok[0] + '*'.repeat(Math.max(2, tok.length - 1)); } return tok; });
+  return { bad, clean: bad && clean === src ? '*** message masqué par la modération automatique ***' : clean };
+}
+async function autoLog(db, uid, kind, txt, now) { try { await db.prepare(`INSERT INTO modlog (uid, kind, txt, t) VALUES (?, ?, ?, ?)`).bind(uid, kind, String(txt).slice(0, 300), now).run(); } catch (e) {} }
+
 async function advanceBattles(db, now) {
   const STALE = 20000, STEP = 900000; // 0,25 h de jeu = 15 min réelles
   const rows = (await db.prepare(`SELECT uid, data FROM sbattles`).all()).results || [];
@@ -235,12 +264,14 @@ async function handleApi(req, env, url, deps = {}) {
     const b = await req.json().catch(() => ({}));
     if (path === '/api/press/paper') {
       const name = String(b.name || '').trim().slice(0, 40); if (!name) return json({ error: 'Nom manquant.' }, 400);
+      if (filterText(name).bad || filterText(b.motto || '').bad) { await autoLog(db, user.id, 'journal', name + ' / ' + (b.motto || ''), now); return json({ error: 'Nom ou devise refusé : langage interdit.' }, 400); }
       const color = /^#[0-9a-f]{6}$/i.test(b.color || '') ? b.color : '#3f5f8a';
       await db.prepare(`INSERT INTO papers (uid, name, motto, color, t) VALUES (?, ?, ?, ?, ?) ON CONFLICT(uid) DO UPDATE SET name = excluded.name, motto = excluded.motto, color = excluded.color`).bind(user.id, name, String(b.motto || '').slice(0, 80), color, now).run();
       return json({ ok: true });
     }
     if (path === '/api/press/article') {
-      const title = String(b.title || '').trim().slice(0, 90), body = String(b.body || '').trim().slice(0, 3000);
+      let title = String(b.title || '').trim().slice(0, 90), body = String(b.body || '').trim().slice(0, 3000);
+      { const ft = filterText(title), fb = filterText(body); if (ft.bad || fb.bad) { await autoLog(db, user.id, 'article', title + ' — ' + body.slice(0, 200), now); if (ft.bad + fb.bad >= 4) return json({ error: 'Article refusé : trop de langage interdit.' }, 400); title = ft.clean; body = fb.clean; } }
       if (!title || !body) return json({ error: 'Titre et texte obligatoires.' }, 400);
       const last = await db.prepare(`SELECT t FROM articles WHERE uid = ? ORDER BY id DESC LIMIT 1`).bind(user.id).first();
       if (last && now - last.t < 60000) return json({ error: 'Attends une minute entre deux articles.' }, 429);
@@ -257,7 +288,8 @@ async function handleApi(req, env, url, deps = {}) {
       return json({ ok: true });
     }
     if (path === '/api/press/com') {
-      const txt = String(b.txt || '').trim().slice(0, 280); if (!txt) return json({ error: 'Commentaire vide.' }, 400);
+      let txt = String(b.txt || '').trim().slice(0, 280); if (!txt) return json({ error: 'Commentaire vide.' }, 400);
+      { const f = filterText(txt); if (f.bad) { await autoLog(db, user.id, 'commentaire', txt, now); if (f.bad >= 3) return json({ error: 'Commentaire bloqué : langage interdit.' }, 400); txt = f.clean; } }
       await db.prepare(`INSERT INTO acoms (aid, uid, txt, t) VALUES (?, ?, ?, ?)`).bind(b.id | 0, user.id, txt, now).run();
       return json({ ok: true });
     }
@@ -446,8 +478,12 @@ async function handleApi(req, env, url, deps = {}) {
     let changed = false;
     const p = b.prof || {};
     const cur = await db.prepare(`SELECT name, fac, color, lvl, home, fill FROM players WHERE uid = ?`).bind(user.id).first();
-    const fo = await db.prepare(`SELECT name, fac FROM forced WHERE uid = ?`).bind(user.id).first();
+    let fo = await db.prepare(`SELECT name, fac FROM forced WHERE uid = ?`).bind(user.id).first();
     const nv = { name: String(p.name || '').slice(0, 24), fac: String(p.fac || '').slice(0, 40), color: /^#[0-9a-f]{6}$/i.test(p.color || '') ? p.color : '#8e9aad', lvl: Math.max(1, Math.min(999, p.lvl | 0)), home: Number.isInteger(p.home) ? p.home : null };
+    if (nv.name && filterText(nv.name).bad) { await autoLog(db, user.id, 'pseudo', nv.name, now); nv.name = 'Joueur-' + String(user.id).slice(-4); await db.prepare(`INSERT INTO forced (uid, name, fac) VALUES (?, ?, NULL) ON CONFLICT(uid) DO UPDATE SET name = excluded.name`).bind(user.id, nv.name).run(); }
+    if (nv.fac && filterText(nv.fac).bad) { await autoLog(db, user.id, 'faction', nv.fac, now); nv.fac = 'Faction-' + String(user.id).slice(-4); await db.prepare(`INSERT INTO forced (uid, name, fac) VALUES (?, NULL, ?) ON CONFLICT(uid) DO UPDATE SET fac = excluded.fac`).bind(user.id, nv.fac).run(); }
+    const fo2 = await db.prepare(`SELECT name, fac FROM forced WHERE uid = ?`).bind(user.id).first();
+    if (fo2 && !fo) { fo = fo2; }
     if (fo) { if (fo.name) { if (nv.name === fo.name) fo.okn = 1; nv.name = fo.name; } else fo.okn = 1; if (fo.fac) { if (!nv.fac || nv.fac === fo.fac) fo.okf = 1; if (nv.fac) nv.fac = fo.fac; } else fo.okf = 1; if (fo.okn && fo.okf) await db.prepare(`DELETE FROM forced WHERE uid = ?`).bind(user.id).run(); }
     if (!cur || cur.name !== nv.name || cur.fac !== nv.fac || cur.color !== nv.color || cur.home !== nv.home) changed = true;
     const fill = p.fill ? 1 : 0;
@@ -500,8 +536,9 @@ async function handleApi(req, env, url, deps = {}) {
   }
   if (path === '/api/chat' && req.method === 'POST') {
     const b = await req.json().catch(() => ({}));
-    const txt = String(b.txt || '').trim().slice(0, 300);
+    let txt = String(b.txt || '').trim().slice(0, 300);
     if (!txt) return json({ error: 'Message vide' }, 400);
+    { const f = filterText(txt); if (f.bad) { await autoLog(db, user.id, 'chat', txt, now); if (f.bad >= 3) return json({ error: 'Message bloqué : langage interdit.' }, 400); txt = f.clean; } }
     const last = await db.prepare(`SELECT t FROM chat WHERE uid = ? ORDER BY id DESC LIMIT 1`).bind(user.id).first();
     if (last && now - last.t < 1500) return json({ error: 'Doucement : un message par seconde.' }, 429);
     const pl = await db.prepare(`SELECT name FROM players WHERE uid = ?`).bind(user.id).first();
@@ -543,8 +580,9 @@ async function handleApi(req, env, url, deps = {}) {
       const recent = (await db.prepare(`SELECT u.id uid, u.name gname, p.name, u.email, u.created, u.banned, u.ban_reason, p.seen, p.lvl, p.fac, (SELECT COUNT(*) FROM zones z WHERE z.uid = u.id) zones, (SELECT COUNT(DISTINCT b.user_id) FROM user_ips a JOIN user_ips b ON a.ip = b.ip WHERE a.user_id = u.id AND b.user_id != u.id) shared, (SELECT COUNT(*) FROM chat c WHERE c.uid = u.id) msgs FROM users u LEFT JOIN players p ON p.uid = u.id ORDER BY COALESCE(p.seen, u.created) DESC LIMIT 300`).all()).results || [];
       const mods = isAdmin ? ((await db.prepare(`SELECT email, added FROM mods ORDER BY added`).all()).results || []) : null;
       const lastChat = (await db.prepare(`SELECT id, uid, name, txt, t FROM chat ORDER BY id DESC LIMIT 30`).all()).results || [];
+      const autolog = (await db.prepare(`SELECT m.id, m.kind, m.txt, m.t, p.name FROM modlog m LEFT JOIN players p ON p.uid = m.uid ORDER BY m.id DESC LIMIT 30`).all()).results || [];
       const lastArts = (await db.prepare(`SELECT a.id, a.title, a.body, a.t, a.img IS NOT NULL hasimg, p.name FROM articles a LEFT JOIN players p ON p.uid = a.uid ORDER BY a.id DESC LIMIT 25`).all()).results || [];
-      return json({ role: isAdmin ? 'admin' : 'mod', pending: pend, stats, recent: recent.map(r => ({ ...r, email: isAdmin ? r.email : undefined, gname: isAdmin ? r.gname : undefined, admin: ADMIN_EMAILS.includes(String(r.email || '').toLowerCase()) })), mods, chat: lastChat, arts: lastArts });
+      return json({ role: isAdmin ? 'admin' : 'mod', pending: pend, stats, recent: recent.map(r => ({ ...r, email: isAdmin ? r.email : undefined, gname: isAdmin ? r.gname : undefined, admin: ADMIN_EMAILS.includes(String(r.email || '').toLowerCase()) })), mods, chat: lastChat, arts: lastArts, autolog });
     }
     if (path === '/api/mod/decide' && req.method === 'POST') {
       const b = await req.json().catch(() => ({}));
