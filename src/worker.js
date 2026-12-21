@@ -59,6 +59,7 @@ async function ensureSchema(db) {
   try { await db.prepare(`ALTER TABLE members ADD COLUMN st TEXT DEFAULT 'cit'`).run(); } catch (e) {}
   try { await db.prepare(`ALTER TABLE members ADD COLUMN tc INTEGER`).run(); } catch (e) {}
   try { await db.prepare(`ALTER TABLE players ADD COLUMN taxr INTEGER DEFAULT 10`).run(); } catch (e) {}
+  try { await db.prepare(`CREATE TABLE IF NOT EXISTS market (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, k TEXT, q INTEGER, p INTEGER, t INTEGER)`).run(); await db.prepare(`CREATE TABLE IF NOT EXISTS mkpay (uid TEXT PRIMARY KEY, amt REAL NOT NULL DEFAULT 0, sold TEXT)`).run(); } catch (e) {}
   try { await db.prepare(`CREATE TABLE IF NOT EXISTS bdone (uid TEXT, id INTEGER, z INTEGER, win INTEGER, t INTEGER, PRIMARY KEY (uid, id))`).run(); } catch (e) {}
   try { await db.prepare(`CREATE TABLE IF NOT EXISTS taxpool (chief TEXT PRIMARY KEY, amt REAL NOT NULL DEFAULT 0)`).run(); } catch (e) {}
   try { await db.prepare(`ALTER TABLE zones ADD COLUMN bld TEXT`).run(); } catch (e) {}
@@ -510,7 +511,7 @@ async function handleApi(req, env, url, deps = {}) {
     }
   }
 
-  if (path.startsWith('/api/world') || path.startsWith('/api/chat') || path.startsWith('/api/dm') || path.startsWith('/api/media') || path.startsWith('/api/mod')) {
+  if (path.startsWith('/api/world') || path.startsWith('/api/chat') || path.startsWith('/api/market') || path.startsWith('/api/dm') || path.startsWith('/api/media') || path.startsWith('/api/mod')) {
     if (user.banned) return json({ user: publicUser(user) }, 403);
     await db.prepare(`INSERT INTO players (uid, name, seen, joined) VALUES (?, ?, ?, ?) ON CONFLICT(uid) DO UPDATE SET seen = excluded.seen`).bind(user.id, 'Joueur-' + String(user.id).slice(-4), now, now).run();
   }
@@ -624,6 +625,51 @@ async function handleApi(req, env, url, deps = {}) {
     return json({ ok: true });
   }
 
+  const MKK = ['petrole', 'fer', 'armes', 'tank', 'bateau', 'avion', 'missile', 'nuke', 'decon'];
+  if (path === '/api/market' && req.method === 'GET') {
+    const rows = (await db.prepare(`SELECT m.id, m.uid, m.k, m.q, m.p, m.t, p.name FROM market m LEFT JOIN players p ON p.uid = m.uid WHERE m.q > 0 ORDER BY m.p ASC LIMIT 400`).all()).results || [];
+    let pay = 0, sold = [];
+    const mp = await db.prepare(`SELECT amt, sold FROM mkpay WHERE uid = ?`).bind(user.id).first();
+    if (mp && mp.amt > 0) { pay = mp.amt; try { sold = JSON.parse(mp.sold || '[]'); } catch (e) {} await db.prepare(`UPDATE mkpay SET amt = 0, sold = '[]' WHERE uid = ?`).bind(user.id).run(); }
+    return json({ list: rows.map(r => ({ id: r.id, uid: r.uid, name: r.name || 'Joueur', k: r.k, q: r.q, p: r.p, mine: r.uid === user.id })), pay, sold });
+  }
+  if (path === '/api/market/list' && req.method === 'POST') {
+    const b = await req.json().catch(() => ({}));
+    const k = String(b.k || ''); const q = Math.floor(Number(b.q) || 0); const p = Math.floor(Number(b.p) || 0);
+    if (!MKK.includes(k)) return json({ error: 'Objet inconnu.' }, 400);
+    if (q < 1 || q > 1000000) return json({ error: 'Quantité invalide.' }, 400);
+    if (p < 1 || p > 100000000) return json({ error: 'Prix invalide (1 $ minimum).' }, 400);
+    const n = await db.prepare(`SELECT COUNT(*) n FROM market WHERE uid = ?`).bind(user.id).first();
+    if (n && n.n >= 20) return json({ error: 'Maximum 20 offres en même temps.' }, 400);
+    const ex = await db.prepare(`SELECT id FROM market WHERE uid = ? AND k = ? AND p = ?`).bind(user.id, k, p).first();
+    if (ex) await db.prepare(`UPDATE market SET q = q + ? WHERE id = ?`).bind(q, ex.id).run();
+    else await db.prepare(`INSERT INTO market (uid, k, q, p, t) VALUES (?, ?, ?, ?, ?)`).bind(user.id, k, q, p, now).run();
+    return json({ ok: true });
+  }
+  if (path === '/api/market/buy' && req.method === 'POST') {
+    const b = await req.json().catch(() => ({}));
+    const l = await db.prepare(`SELECT * FROM market WHERE id = ?`).bind(b.id | 0).first();
+    if (!l || l.q < 1) return json({ error: 'Cette offre n’existe plus.' }, 404);
+    if (l.uid === user.id) return json({ error: 'C’est ta propre offre.' }, 400);
+    const q = Math.max(1, Math.min(l.q, Math.floor(Number(b.q) || 1)));
+    if (b.p != null && (b.p | 0) !== l.p) return json({ error: 'Le prix a changé, regarde à nouveau.' }, 409);
+    const r = await db.prepare(`UPDATE market SET q = q - ? WHERE id = ? AND q >= ?`).bind(q, l.id, q).run();
+    if (r.meta && r.meta.changes === 0) return json({ error: 'Quelqu’un a été plus rapide. Réessaie.' }, 409);
+    await db.prepare(`DELETE FROM market WHERE q <= 0`).run();
+    const cost = q * l.p;
+    const old = await db.prepare(`SELECT sold FROM mkpay WHERE uid = ?`).bind(l.uid).first();
+    let sold = []; try { sold = JSON.parse((old && old.sold) || '[]'); } catch (e) {}
+    sold.push({ k: l.k, q, p: l.p }); sold = sold.slice(-30);
+    await db.prepare(`INSERT INTO mkpay (uid, amt, sold) VALUES (?, ?, ?) ON CONFLICT(uid) DO UPDATE SET amt = amt + excluded.amt, sold = excluded.sold`).bind(l.uid, cost, JSON.stringify(sold)).run();
+    return json({ ok: true, k: l.k, q, cost });
+  }
+  if (path === '/api/market/cancel' && req.method === 'POST') {
+    const b = await req.json().catch(() => ({}));
+    const l = await db.prepare(`SELECT * FROM market WHERE id = ? AND uid = ?`).bind(b.id | 0, user.id).first();
+    if (!l) return json({ error: 'Offre introuvable.' }, 404);
+    await db.prepare(`DELETE FROM market WHERE id = ?`).bind(l.id).run();
+    return json({ ok: true, k: l.k, q: l.q });
+  }
   if (path === '/api/dm' && req.method === 'GET') {
     const after = Number(url.searchParams.get('after') || 0);
     const rows = (await db.prepare(`SELECT id, a, b, txt, t FROM dms WHERE (a = ? OR b = ?) AND id > ? ORDER BY id DESC LIMIT 300`).bind(user.id, user.id, after).all()).results || [];
