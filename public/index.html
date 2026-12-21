@@ -997,7 +997,7 @@ function draw(){
  // contamination
  for(const key in state.contam){const i=+key;if(!contaminated(i)||!inView(i))continue;const hpt=hatch();hpt.setTransform&&hpt.setTransform(new DOMMatrix().scale(1/k));ctx.fillStyle=hpt;ctx.globalAlpha=.75;ctx.fill(paths[i]);ctx.globalAlpha=1}
  if(k/fitK>=12){ctx.globalAlpha=.28;for(const key in state.owner){const i=+key;if(!inView(i))continue;ctx.strokeStyle='#0d2128';ctx.lineWidth=.7/k;ctx.stroke(paths[i])}ctx.globalAlpha=1}
- {const A2=allyBorders();if(A2){ctx.lineJoin='round';ctx.lineCap='round';ctx.strokeStyle='rgba(4,30,14,.9)';ctx.lineWidth=7/k;ctx.stroke(A2);ctx.strokeStyle='#3ddc84';ctx.lineWidth=4/k;ctx.stroke(A2)}}
+ {const A2=allyBorders();if(A2){ctx.lineJoin='round';ctx.lineCap='round';ctx.strokeStyle='rgba(4,30,14,.85)';ctx.lineWidth=3.4/k;ctx.stroke(A2);ctx.strokeStyle='#3ddc84';ctx.lineWidth=1.8/k;ctx.stroke(A2)}}
  if(sel!=null){ctx.strokeStyle='#1b1f17';ctx.lineWidth=4/k;ctx.stroke(paths[sel]);ctx.strokeStyle='#f0c46a';ctx.lineWidth=2/k;ctx.stroke(paths[sel])}
  if(state.trip){const t=state.trip;const a=zoneXY[t.from],b=zoneXY[t.to];const p=clamp((state.t-t.t0)/(t.t1-t.t0),0,1);const mx=(a[0]+b[0])/2,my=(a[1]+b[1])/2-Math.hypot(b[0]-a[0],b[1]-a[1])*.25;ctx.setLineDash([3/k,4/k]);ctx.strokeStyle='#f3e6d8';ctx.lineWidth=1.6/k;ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.quadraticCurveTo(mx,my,b[0],b[1]);ctx.stroke();ctx.setLineDash([]);const q=1-p,x=q*q*a[0]+2*q*p*mx+p*p*b[0],y=q*q*a[1]+2*q*p*my+p*p*b[1];{const dx=2*q*(mx-a[0])+2*p*(b[0]-mx),dy=2*q*(my-a[1])+2*p*(b[1]-my);drawUnit({mode:'avion',s:0,own:'P'},x*k+tr.x,y*k+tr.y,Math.atan2(dy,dx),'#f3e6d8',k,true)}}
  ctx.globalAlpha=iconA;
