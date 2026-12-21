@@ -60,6 +60,7 @@ async function ensureSchema(db) {
   try { await db.prepare(`ALTER TABLE members ADD COLUMN tc INTEGER`).run(); } catch (e) {}
   try { await db.prepare(`ALTER TABLE players ADD COLUMN taxr INTEGER DEFAULT 10`).run(); } catch (e) {}
   try { await db.prepare(`ALTER TABLE players ADD COLUMN pv INTEGER DEFAULT 0`).run(); } catch (e) {}
+  try { await db.prepare(`CREATE TABLE IF NOT EXISTS bhelp (id INTEGER PRIMARY KEY AUTOINCREMENT, owner TEXT, bid INTEGER, z INTEGER, side TEXT, uid TEXT, s INTEGER, t INTEGER, applied INTEGER DEFAULT 0)`).run(); } catch (e) {}
   try { await db.prepare(`CREATE TABLE IF NOT EXISTS market (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, k TEXT, q INTEGER, p INTEGER, t INTEGER)`).run(); await db.prepare(`CREATE TABLE IF NOT EXISTS mktrades (id INTEGER PRIMARY KEY AUTOINCREMENT, k TEXT, q INTEGER, p INTEGER, t INTEGER)`).run(); await db.prepare(`CREATE TABLE IF NOT EXISTS mkpay (uid TEXT PRIMARY KEY, amt REAL NOT NULL DEFAULT 0, sold TEXT)`).run(); } catch (e) {}
   try { await db.prepare(`CREATE TABLE IF NOT EXISTS bdone (uid TEXT, id INTEGER, z INTEGER, win INTEGER, t INTEGER, PRIMARY KEY (uid, id))`).run(); } catch (e) {}
   try { await db.prepare(`CREATE TABLE IF NOT EXISTS taxpool (chief TEXT PRIMARY KEY, amt REAL NOT NULL DEFAULT 0)`).run(); } catch (e) {}
@@ -155,6 +156,7 @@ async function advanceBattles(db, now) {
     let changed = false; const keep = [];
     for (const x of list) {
       if (now - (x.at || now) < STALE) { keep.push(x); continue; }
+      try { const hs = (await db.prepare(`SELECT id, side, s FROM bhelp WHERE owner = ? AND bid = ? AND applied = 0`).bind(r.uid, x.id | 0).all()).results || []; for (const h of hs) { if (h.side === 'att') { x.A += h.s * (x.A / Math.max(x.sa, 1)); x.sa += h.s; } else { x.D += h.s * (x.D / Math.max(x.sd, 1)); x.sd += h.s; } await db.prepare(`UPDATE bhelp SET applied = 1 WHERE id = ?`).bind(h.id).run(); changed = true; } } catch (e) {}
       const until = Math.min(now, x.r1);
       let n = Math.floor((until - x.at) / STEP), ended = false;
       while (n-- > 0) {
@@ -512,7 +514,7 @@ async function handleApi(req, env, url, deps = {}) {
     }
   }
 
-  if (path.startsWith('/api/world') || path.startsWith('/api/chat') || path.startsWith('/api/spy') || path.startsWith('/api/market') || path.startsWith('/api/dm') || path.startsWith('/api/media') || path.startsWith('/api/mod')) {
+  if (path.startsWith('/api/world') || path.startsWith('/api/chat') || path.startsWith('/api/battle') || path.startsWith('/api/spy') || path.startsWith('/api/market') || path.startsWith('/api/dm') || path.startsWith('/api/media') || path.startsWith('/api/mod')) {
     if (user.banned) return json({ user: publicUser(user) }, 403);
     await db.prepare(`INSERT INTO players (uid, name, seen, joined) VALUES (?, ?, ?, ?) ON CONFLICT(uid) DO UPDATE SET seen = excluded.seen`).bind(user.id, 'Joueur-' + String(user.id).slice(-4), now, now).run();
   }
@@ -591,7 +593,8 @@ async function handleApi(req, env, url, deps = {}) {
     if (b.bl && typeof b.bl === 'object') for (const [z, L] of Object.entries(b.bl).slice(0, 500)) { if (loot[z]) continue; const clean = {}; if (L && typeof L === 'object') for (const [k, v] of Object.entries(L)) if (/^[a-z]{2,10}$/.test(k)) clean[k] = Math.max(0, Math.min(20, v | 0)); stmts.push(db.prepare(`UPDATE zones SET bld = ? WHERE z = ? AND uid = ?`).bind(JSON.stringify(clean), z | 0, user.id)); }
     if (stmts.length) await db.batch(stmts);
     if (changed) await bump();
-    return json({ ok: true, conflicts, profBack, btdone: btdone.map(x => x.id), v: await ver(), forced: fo ? { name: fo.name, fac: fo.fac } : null, loot });
+    let helps = []; try { helps = (await db.prepare(`SELECT h.id, h.bid, h.side, h.uid, h.s, p.name FROM bhelp h LEFT JOIN players p ON p.uid = h.uid WHERE h.owner = ? AND h.applied = 0`).bind(user.id).all()).results || []; if (helps.length) await db.prepare(`UPDATE bhelp SET applied = 1 WHERE owner = ? AND applied = 0`).bind(user.id).run(); await db.prepare(`DELETE FROM bhelp WHERE t < ?`).bind(now - 86400000).run(); } catch (e) {}
+    return json({ ok: true, conflicts, profBack, helps, btdone: btdone.map(x => x.id), v: await ver(), forced: fo ? { name: fo.name, fac: fo.fac } : null, loot });
   }
 
   if (path === '/api/world/strike' && req.method === 'POST') {
@@ -684,6 +687,16 @@ async function handleApi(req, env, url, deps = {}) {
     if (!l) return json({ error: 'Offre introuvable.' }, 404);
     await db.prepare(`DELETE FROM market WHERE id = ?`).bind(l.id).run();
     return json({ ok: true, k: l.k, q: l.q });
+  }
+  if (path === '/api/battle/help' && req.method === 'POST') {
+    const b = await req.json().catch(() => ({}));
+    const owner = String(b.owner || ''), bid = b.bid | 0, side = b.side === 'att' ? 'att' : 'def', sN = Math.max(1, Math.min(1000000, b.s | 0));
+    if (!owner || owner === user.id) return json({ error: 'Bataille invalide.' }, 400);
+    const row = await db.prepare(`SELECT data FROM sbattles WHERE uid = ? AND until > ?`).bind(owner, now).first();
+    let x = null; try { x = row ? JSON.parse(row.data).find(q => (q.id | 0) === bid && q.r1 > now) : null; } catch (e) {}
+    if (!x) return json({ error: 'La bataille est terminée.' }, 404);
+    await db.prepare(`INSERT INTO bhelp (owner, bid, z, side, uid, s, t) VALUES (?, ?, ?, ?, ?, ?, ?)`).bind(owner, bid, x.z | 0, side, user.id, sN, now).run();
+    return json({ ok: true });
   }
   if (path === '/api/spy' && req.method === 'GET') {
     const z = Number(url.searchParams.get('z')) | 0;
