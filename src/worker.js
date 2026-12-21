@@ -30,6 +30,9 @@ async function ensureSchema(db) {
     db.prepare(`CREATE TABLE IF NOT EXISTS players (uid TEXT PRIMARY KEY, name TEXT, fac TEXT, color TEXT, lvl INTEGER, home INTEGER,
       img TEXT, flag TEXT, seen INTEGER, joined INTEGER)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS chat (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, name TEXT, ch TEXT, txt TEXT, t INTEGER)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS dms (id INTEGER PRIMARY KEY AUTOINCREMENT, a TEXT, b TEXT, txt TEXT, t INTEGER)`),
+    db.prepare(`CREATE INDEX IF NOT EXISTS dms_a ON dms (a, id)`),
+    db.prepare(`CREATE INDEX IF NOT EXISTS dms_b ON dms (b, id)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS media (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, kind TEXT, data TEXT, status TEXT, t INTEGER, by TEXT)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS mods (email TEXT PRIMARY KEY, added INTEGER)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS members (uid TEXT PRIMARY KEY, chief TEXT NOT NULL, t INTEGER)`),
@@ -451,7 +454,7 @@ async function handleApi(req, env, url, deps = {}) {
     }
   }
 
-  if (path.startsWith('/api/world') || path.startsWith('/api/chat') || path.startsWith('/api/media') || path.startsWith('/api/mod')) {
+  if (path.startsWith('/api/world') || path.startsWith('/api/chat') || path.startsWith('/api/dm') || path.startsWith('/api/media') || path.startsWith('/api/mod')) {
     if (user.banned) return json({ user: publicUser(user) }, 403);
     await db.prepare(`INSERT INTO players (uid, name, seen, joined) VALUES (?, ?, ?, ?) ON CONFLICT(uid) DO UPDATE SET seen = excluded.seen`).bind(user.id, 'Joueur-' + String(user.id).slice(-4), now, now).run();
   }
@@ -554,6 +557,27 @@ async function handleApi(req, env, url, deps = {}) {
     await db.prepare(`INSERT INTO chat (uid, name, ch, txt, t) VALUES (?, ?, 'monde', ?, ?)`).bind(user.id, (pl && pl.name) || 'Joueur', txt, now).run();
     await db.prepare(`DELETE FROM chat WHERE id < (SELECT MAX(id) - 500 FROM chat)`).run();
     return json({ ok: true });
+  }
+
+  if (path === '/api/dm' && req.method === 'GET') {
+    const after = Number(url.searchParams.get('after') || 0);
+    const rows = (await db.prepare(`SELECT id, a, b, txt, t FROM dms WHERE (a = ? OR b = ?) AND id > ? ORDER BY id DESC LIMIT 300`).bind(user.id, user.id, after).all()).results || [];
+    return json({ msgs: rows.reverse() });
+  }
+  if (path === '/api/dm' && req.method === 'POST') {
+    const b = await req.json().catch(() => ({}));
+    const to = String(b.to || '');
+    let txt = String(b.txt || '').trim().slice(0, 300);
+    if (!txt) return json({ error: 'Message vide' }, 400);
+    if (!to || to === user.id) return json({ error: 'Destinataire invalide.' }, 400);
+    const dest = await db.prepare(`SELECT uid FROM players WHERE uid = ?`).bind(to).first();
+    if (!dest) return json({ error: 'Ce joueur n’existe pas.' }, 404);
+    { const f = filterText(txt); if (f.bad) { await autoLog(db, user.id, 'dm', txt, now); if (f.bad >= 3) return json({ error: 'Message bloqué : langage interdit.' }, 400); txt = f.clean; } }
+    const last = await db.prepare(`SELECT t FROM dms WHERE a = ? ORDER BY id DESC LIMIT 1`).bind(user.id).first();
+    if (last && now - last.t < 1000) return json({ error: 'Doucement : un message par seconde.' }, 429);
+    const r = await db.prepare(`INSERT INTO dms (a, b, txt, t) VALUES (?, ?, ?, ?)`).bind(user.id, to, txt, now).run();
+    await db.prepare(`DELETE FROM dms WHERE t < ?`).bind(now - 30 * 86400000).run();
+    return json({ ok: true, id: r.meta && r.meta.last_row_id });
   }
 
   if (path === '/api/media' && req.method === 'POST') {
