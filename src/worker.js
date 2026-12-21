@@ -59,6 +59,7 @@ async function ensureSchema(db) {
   try { await db.prepare(`ALTER TABLE members ADD COLUMN st TEXT DEFAULT 'cit'`).run(); } catch (e) {}
   try { await db.prepare(`ALTER TABLE members ADD COLUMN tc INTEGER`).run(); } catch (e) {}
   try { await db.prepare(`ALTER TABLE players ADD COLUMN taxr INTEGER DEFAULT 10`).run(); } catch (e) {}
+  try { await db.prepare(`CREATE TABLE IF NOT EXISTS bdone (uid TEXT, id INTEGER, z INTEGER, win INTEGER, t INTEGER, PRIMARY KEY (uid, id))`).run(); } catch (e) {}
   try { await db.prepare(`CREATE TABLE IF NOT EXISTS taxpool (chief TEXT PRIMARY KEY, amt REAL NOT NULL DEFAULT 0)`).run(); } catch (e) {}
   try { await db.prepare(`ALTER TABLE zones ADD COLUMN bld TEXT`).run(); } catch (e) {}
   const ep = await db.prepare(`SELECT v FROM world_meta WHERE k = 'epoch'`).first();
@@ -164,6 +165,7 @@ async function advanceBattles(db, now) {
       if (!ended) { keep.push(x); continue; }
       changed = true;
       const win = (x.sd < .5 || x.A > x.D * 1.0001) && x.sa >= .5;
+      try { await db.prepare(`INSERT OR REPLACE INTO bdone (uid, id, z, win, t) VALUES (?, ?, ?, ?, ?)`).bind(r.uid, x.id | 0, x.z | 0, win ? 1 : 0, now).run(); } catch (e) {}
       if (win) {
         const row = await db.prepare(`SELECT uid FROM zones WHERE z = ?`).bind(x.z).first();
         if (!row || row.uid === x.d0 || (!x.d0)) {
@@ -558,8 +560,11 @@ async function handleApi(req, env, url, deps = {}) {
       else await db.prepare(`DELETE FROM moves WHERE uid = ?`).bind(user.id).run();
     }
     if (Array.isArray(b.ack) && b.ack.length) { for (const id of b.ack.slice(0, 50)) await db.prepare(`UPDATE strikes SET applied = 1 WHERE id = ? AND target = ?`).bind(id | 0, user.id).run(); }
+    let btdone = [];
+    try { btdone = (await db.prepare(`SELECT id, z, win, t FROM bdone WHERE uid = ? AND t > ?`).bind(user.id, now - 6 * 3600000).all()).results || []; await db.prepare(`DELETE FROM bdone WHERE t < ?`).bind(now - 6 * 3600000).run(); } catch (e) {}
+    const doneIds = new Set(btdone.map(x => x.id));
     if (Array.isArray(b.bt)) {
-      const list = b.bt.slice(0, 50).map(x => ({ id: x.id | 0, z: x.z | 0, d0: x.d0 ? String(x.d0).slice(0, 80) : null, sa: Math.max(0, x.sa | 0), sd: Math.max(0, x.sd | 0), A: Math.max(0, +x.A || 0), D: Math.max(0, +x.D || 0), r0: +x.r0 || now, r1: +x.r1 || now, at: now })).filter(x => x.r1 > now && x.r1 - now < 7 * 86400000);
+      const list = b.bt.slice(0, 50).filter(x => !doneIds.has(x.id | 0)).map(x => ({ id: x.id | 0, z: x.z | 0, d0: x.d0 ? String(x.d0).slice(0, 80) : null, sa: Math.max(0, x.sa | 0), sd: Math.max(0, x.sd | 0), A: Math.max(0, +x.A || 0), D: Math.max(0, +x.D || 0), r0: +x.r0 || now, r1: +x.r1 || now, at: now })).filter(x => x.r1 > now && x.r1 - now < 7 * 86400000);
       if (list.length) await db.prepare(`INSERT INTO sbattles (uid, data, until) VALUES (?, ?, ?) ON CONFLICT(uid) DO UPDATE SET data = excluded.data, until = excluded.until`).bind(user.id, JSON.stringify(list), Math.max(...list.map(x => x.r1))).run();
       else await db.prepare(`DELETE FROM sbattles WHERE uid = ?`).bind(user.id).run();
     }
@@ -569,6 +574,7 @@ async function handleApi(req, env, url, deps = {}) {
       const z = c.z | 0; const g = Math.max(0, Math.min(1e7, c.g | 0));
       const row = await db.prepare(`SELECT uid, bld FROM zones WHERE z = ?`).bind(z).first();
       if (row && row.uid !== user.id && c.how === 'settle') { conflicts.push(z); continue; }
+      if (row && row.uid !== user.id && btdone.some(x => x.z === z && !x.win && now - x.t < 600000)) { conflicts.push(z); continue; }
       try { await db.prepare(`INSERT INTO events (t, kind, uid, other, z, info) VALUES (?, ?, ?, ?, ?, ?)`).bind(now, row ? 'capture' : (c.how === 'settle' ? 'settle' : 'claim'), user.id, row ? row.uid : null, z, nv.fac || null).run(); } catch (e) {}
       if (row && row.uid !== user.id && row.bld) { try { const L = JSON.parse(row.bld); if (L && Object.keys(L).length) loot[z] = L; } catch (e) {} }
       await db.prepare(`INSERT INTO zones (z, uid, g, t) VALUES (?, ?, ?, ?) ON CONFLICT(z) DO UPDATE SET uid = excluded.uid, g = excluded.g, t = excluded.t`).bind(z, user.id, g, now).run();
@@ -581,7 +587,7 @@ async function handleApi(req, env, url, deps = {}) {
     if (b.bl && typeof b.bl === 'object') for (const [z, L] of Object.entries(b.bl).slice(0, 500)) { if (loot[z]) continue; const clean = {}; if (L && typeof L === 'object') for (const [k, v] of Object.entries(L)) if (/^[a-z]{2,10}$/.test(k)) clean[k] = Math.max(0, Math.min(20, v | 0)); stmts.push(db.prepare(`UPDATE zones SET bld = ? WHERE z = ? AND uid = ?`).bind(JSON.stringify(clean), z | 0, user.id)); }
     if (stmts.length) await db.batch(stmts);
     if (changed) await bump();
-    return json({ ok: true, conflicts, v: await ver(), forced: fo ? { name: fo.name, fac: fo.fac } : null, loot });
+    return json({ ok: true, conflicts, btdone: btdone.map(x => x.id), v: await ver(), forced: fo ? { name: fo.name, fac: fo.fac } : null, loot });
   }
 
   if (path === '/api/world/strike' && req.method === 'POST') {
