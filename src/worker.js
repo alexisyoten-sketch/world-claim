@@ -59,7 +59,7 @@ async function ensureSchema(db) {
   try { await db.prepare(`ALTER TABLE members ADD COLUMN st TEXT DEFAULT 'cit'`).run(); } catch (e) {}
   try { await db.prepare(`ALTER TABLE members ADD COLUMN tc INTEGER`).run(); } catch (e) {}
   try { await db.prepare(`ALTER TABLE players ADD COLUMN taxr INTEGER DEFAULT 10`).run(); } catch (e) {}
-  try { await db.prepare(`CREATE TABLE IF NOT EXISTS market (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, k TEXT, q INTEGER, p INTEGER, t INTEGER)`).run(); await db.prepare(`CREATE TABLE IF NOT EXISTS mkpay (uid TEXT PRIMARY KEY, amt REAL NOT NULL DEFAULT 0, sold TEXT)`).run(); } catch (e) {}
+  try { await db.prepare(`CREATE TABLE IF NOT EXISTS market (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, k TEXT, q INTEGER, p INTEGER, t INTEGER)`).run(); await db.prepare(`CREATE TABLE IF NOT EXISTS mktrades (id INTEGER PRIMARY KEY AUTOINCREMENT, k TEXT, q INTEGER, p INTEGER, t INTEGER)`).run(); await db.prepare(`CREATE TABLE IF NOT EXISTS mkpay (uid TEXT PRIMARY KEY, amt REAL NOT NULL DEFAULT 0, sold TEXT)`).run(); } catch (e) {}
   try { await db.prepare(`CREATE TABLE IF NOT EXISTS bdone (uid TEXT, id INTEGER, z INTEGER, win INTEGER, t INTEGER, PRIMARY KEY (uid, id))`).run(); } catch (e) {}
   try { await db.prepare(`CREATE TABLE IF NOT EXISTS taxpool (chief TEXT PRIMARY KEY, amt REAL NOT NULL DEFAULT 0)`).run(); } catch (e) {}
   try { await db.prepare(`ALTER TABLE zones ADD COLUMN bld TEXT`).run(); } catch (e) {}
@@ -631,7 +631,16 @@ async function handleApi(req, env, url, deps = {}) {
     let pay = 0, sold = [];
     const mp = await db.prepare(`SELECT amt, sold FROM mkpay WHERE uid = ?`).bind(user.id).first();
     if (mp && mp.amt > 0) { pay = mp.amt; try { sold = JSON.parse(mp.sold || '[]'); } catch (e) {} await db.prepare(`UPDATE mkpay SET amt = 0, sold = '[]' WHERE uid = ?`).bind(user.id).run(); }
-    return json({ list: rows.map(r => ({ id: r.id, uid: r.uid, name: r.name || 'Joueur', k: r.k, q: r.q, p: r.p, mine: r.uid === user.id })), pay, sold });
+    const tr = (await db.prepare(`SELECT k, q, p, t FROM mktrades ORDER BY id DESC LIMIT 600`).all()).results || [];
+    const hist = {}, ref = {};
+    for (const k of MKK) {
+      const T = tr.filter(x => x.k === k).reverse();
+      hist[k] = T.slice(-48).map(x => x.p);
+      const last = T.slice(-15); const O = rows.filter(r => r.k === k);
+      if (last.length) { let a = 0, n = 0; for (const x of last) { a += x.p * x.q; n += x.q; } ref[k] = Math.round(a / n); }
+      if (O.length) { const lo = O[0].p; ref[k] = ref[k] ? Math.round(ref[k] * .7 + Math.min(lo, ref[k] * 1.5) * .3) : lo; }
+    }
+    return json({ list: rows.map(r => ({ id: r.id, uid: r.uid, name: r.name || 'Joueur', k: r.k, q: r.q, p: r.p, mine: r.uid === user.id })), pay, sold, ref, hist });
   }
   if (path === '/api/market/list' && req.method === 'POST') {
     const b = await req.json().catch(() => ({}));
@@ -657,6 +666,8 @@ async function handleApi(req, env, url, deps = {}) {
     if (r.meta && r.meta.changes === 0) return json({ error: 'Quelqu’un a été plus rapide. Réessaie.' }, 409);
     await db.prepare(`DELETE FROM market WHERE q <= 0`).run();
     const cost = q * l.p;
+    await db.prepare(`INSERT INTO mktrades (k, q, p, t) VALUES (?, ?, ?, ?)`).bind(l.k, q, l.p, now).run();
+    await db.prepare(`DELETE FROM mktrades WHERE id < (SELECT MAX(id) - 3000 FROM mktrades)`).run();
     const old = await db.prepare(`SELECT sold FROM mkpay WHERE uid = ?`).bind(l.uid).first();
     let sold = []; try { sold = JSON.parse((old && old.sold) || '[]'); } catch (e) {}
     sold.push({ k: l.k, q, p: l.p }); sold = sold.slice(-30);
