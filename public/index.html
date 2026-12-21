@@ -119,7 +119,7 @@ input[type=range]{width:100%;accent-color:var(--acc);height:28px}
 .warn{background:rgba(255,93,93,.14);border:1px solid rgba(255,93,93,.4);border-radius:12px;padding:10px 12px;font-size:13.5px;margin-bottom:10px}
 .info{background:rgba(127,214,255,.1);border:1px solid rgba(127,214,255,.3);border-radius:12px;padding:10px 12px;font-size:13.5px;margin-bottom:10px}
 .ehub{margin-bottom:14px}
-.etabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.etabs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}@media(max-width:720px){.etabs{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .etabs button{display:flex;align-items:center;gap:10px;background:#143642;border:1px solid var(--line);border-radius:14px;padding:10px 12px;color:var(--ink);text-align:left;cursor:pointer;min-height:58px}
 .etabs button .i{width:26px;height:26px;flex:none;color:var(--acc)}
 .etabs button span{display:flex;flex-direction:column;line-height:1.2;min-width:0}.etabs small{color:var(--mute);font-size:12px}
@@ -757,7 +757,7 @@ $('#brand').style.cursor='pointer';$('#brand').title='Retour à la carte';$('#br
 
 /* ---------- tutoriel guidé ---------- */
 const mob=()=>innerWidth<=720;
-function navEl(k){if(mob()){return $('#drawer').hidden?$('#burger'):document.querySelector(`#dnav [data-v=${k}]`)}return $('#nav-'+k)}
+function navEl(k){if(['res','fab','market'].includes(k)&&!document.querySelector(`#nav [data-v=${k}]`))k='eco';if(mob()){return $('#drawer').hidden?$('#burger'):document.querySelector(`#dnav [data-v=${k}]`)}return $('#nav-'+k)}
 const vis=e=>!!e&&e.getClientRects().length>0;
 const atHome=()=>view==='zone'&&sel===state.home;
 const TS=[
@@ -791,9 +791,9 @@ function coach(){if(state.tutoDone||state.tuto==null||!$('#loading')===false)ret
 /* ---------- static game data ---------- */
 const TER={h:{n:'Herbe',c:'#9cbc7c'},t:{n:'Terre',c:'#c2ab82'},s:{n:'Désert',c:'#e2cb8f'},m:{n:'Montagne',c:'#8b8a86'},w:{n:'Eau',c:'#3f6e8c'}};
 const B={
- champ:{n:'Champ de blé',ic:'wheat',cost:150,h:2,ter:'htsm',d:'Produit 120 blé par heure et par niveau (×5 le premier jour, ×2 jusqu’au 3ᵉ). Partout, mais rendement selon le terrain : 100 % sur l’herbe, 75 % sur la terre, 50 % dans le désert ou en montagne.'},
- mine:{n:'Mine de fer',ic:'pick',cost:800,h:5,ter:'tm',d:'Produit 25 fer par heure et par niveau. Sur la terre ou la montagne. Le fer sert à fabriquer armes et véhicules à l’usine.'},
- puits:{n:'Puits de pétrole',ic:'oil',cost:900,h:6,ter:'s',d:'Produit 20 pétrole par heure et par niveau. Uniquement dans le désert.'},
+ champ:{n:'Champ de blé',ic:'wheat',cost:300,h:2,ter:'htsm',d:'Produit 60 blé par heure (×1,5 à chaque niveau). Le marchand l’achète environ 1 $. Partout, mais rendement selon le terrain : 100 % sur l’herbe, 75 % sur la terre, 50 % dans le désert ou en montagne.'},
+ mine:{n:'Mine de fer',ic:'pick',cost:800,h:5,ter:'tm',d:'Produit 15 fer par heure (×1,5 à chaque niveau). Sur la terre ou la montagne. Le fer sert à fabriquer armes et véhicules à l’usine.'},
+ puits:{n:'Puits de pétrole',ic:'oil',cost:900,h:6,ter:'s',d:'Produit 12 pétrole par heure (×1,5 à chaque niveau). Uniquement dans le désert.'},
  usine:{n:'Usine',ic:'factory',cost:1200,h:8,ter:'htm',d:'Fabrique armes, tanks, navires, avions et missiles. Pas dans le désert.'},
  fort:{n:'Fortification',ic:'shield',cost:600,h:4,ter:'htsm',max:5,d:'+20 % de défense par niveau pour la garnison. Visible sur la carte : palissade, puis murs de pierre, créneaux, et forteresse au niveau 5.'},
  port:{n:'Port',ic:'ship',cost:2000,h:10,ter:'coast',d:'Permet d’envoyer des troupes par la mer. Zone côtière seulement.'},
@@ -915,7 +915,7 @@ const CH_FAC=['Chef, j’ai 20 soldats prêts','On attaque quand ?','J’ai mis 
 
 /* ---------- state ---------- */
 let W,Z,C,state;
-const fresh=()=>({v:1,t:8,speed:1,money:5000,sb1:1,wheat:0,oil:0,gold:30,xp:0,
+const fresh=()=>({v:1,t:8,speed:1,money:2000,sb1:1,wheat:0,oil:0,gold:30,xp:0,
  home:null,homeCity:null,citizen:null,owner:{},gar:{},bld:{},cq:[],
  loc:null,trip:null,res:{s:0,armes:0,tank:0,bateau:0,avion:0,missile:0,nuke:0,decon:0,spy:0},iron:0,mkH:{},wpH:[],profile:null,ent:null,intel:{},bpos:{},hideBld:false,train:[],prod:[],mv:[],
  mk:Object.fromEntries(MK.map(k=>[k,1])),mkTr:Object.fromEntries(MK.map(k=>[k,0])),wp:1,
@@ -1093,10 +1093,10 @@ const ZMIN=4;const fitT=()=>{const k=fitK*5.2,p=proj([5,43]);return d3.zoomIdent
 
 /* ---------- UI shell ---------- */
 $('#zin').innerHTML=I('plus');$('#zout').innerHTML=I('minus');$('#zhome').innerHTML=I('target');$('#pclose').innerHTML=I('x');$('#helpb').innerHTML=I('help');$('#sic').innerHTML=I('search','opacity:.6');
-const NAV=[['res','Ressources','coinstack'],['eco','Économie','coin'],['army','Armée','helmet'],['fab','Fabrication','factory'],['market','Marché','cart'],['faction','Faction','flag'],['gov','Parlement','vote'],['diplo','Diplomatie','hand'],['press','Presse','news'],['chat','Chat','chat'],['shop','Boutique','shop'],['wars','Guerres','swords'],['rank','Classement','trophy'],['invite','Parrainage','gift']];
+const NAV=[['eco','Économie','coin'],['army','Armée','helmet'],['faction','Faction','flag'],['gov','Parlement','vote'],['diplo','Diplomatie','hand'],['press','Presse','news'],['chat','Chat','chat'],['shop','Boutique','shop'],['wars','Guerres','swords'],['rank','Classement','trophy'],['invite','Parrainage','gift']];
 $('#nav').innerHTML=NAV.map(([k,n,ic])=>`<button data-v="${k}" id="nav-${k}" ${k==='shop'?'class="navlock" aria-disabled="true" title="Boutique fermée pour le moment"':''}>${I(ic)}<span>${n}</span>${k==='shop'?`<i class="nlk">${I('lock')}</i>`:''}</button>`).join('');{const s=document.createElement('style');s.textContent='@media (max-width:760px){#dcb{display:none!important}}#nav .navlock{opacity:.45;cursor:not-allowed;position:relative}#nav .navlock .nlk{position:absolute;top:4px;right:12px;font-style:normal}#nav .navlock .nlk .i{width:14px;height:14px}';document.head.appendChild(s)}
 $('#burger').innerHTML='<svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M4 12h16M4 17h16"/></svg>';$('#dclose').innerHTML=I('x');
-function openDrawer(){$('#dlogo').innerHTML=LG.B;$('#dnav').innerHTML=`<button data-v="map">${I('target')}<span>Carte</span></button>`+NAV.map(([k,n,ic])=>`<button data-v="${k}" class="${view===k?'on':''}">${I(ic)}<span>${n}</span>${k==='chat'&&(unread||(MP&&mpDmUnreadTot()))?'<i class="dot"></i>':''}</button>`).join('');$('#drawer').hidden=false}
+function openDrawer(){$('#dlogo').innerHTML=LG.B;$('#dnav').innerHTML=`<button data-v="map">${I('target')}<span>Carte</span></button>`+NAV.map(([k,n,ic])=>`<button data-v="${k}" class="${view===k||(k==='eco'&&['res','fab','market'].includes(view))?'on':''}">${I(ic)}<span>${n}</span>${k==='chat'&&(unread||(MP&&mpDmUnreadTot()))?'<i class="dot"></i>':''}</button>`).join('');$('#drawer').hidden=false}
 $('#burger').onclick=openDrawer;$('#dclose').onclick=()=>{$('#drawer').hidden=true};
 $('#drawer').onclick=e=>{if(e.target.id==='drawer'){$('#drawer').hidden=true;return}const b=e.target.closest('#dnav button');if(!b)return;$('#drawer').hidden=true;const v=b.dataset.v;if(v==='map'){closePanel();return}openView(v)};
 $('#res').onclick=()=>openView('res');
@@ -1104,7 +1104,7 @@ $('#nav').onclick=e=>{const b=e.target.closest('button');if(!b)return;const v=b.
 $('#pclose').onclick=()=>closePanel();
 $('#bpop').onclick=e=>{const b=e.target.closest('[data-pz]');if(!b)return;if(b.dataset.pz==='x'){closePop();return}const i=bpopZ;closePop();selectZone(i,null)};
 let view=null,chatTab='monde',diplo=null,attackCfg=null,unread=0;let mpMk={list:[],ref:{},hist:{}},mpMkBusy=false;let mpDm={},mpDmAfter=0,mpDmWith=null,mpDmFirst=true;
-function openView(v){if(v==='shop'){toast(`${I('lock')} La boutique est fermée pour le moment. Elle ouvrira plus tard.`);return}facMsg='';view=v;$('#panel').hidden=false;document.body.classList.add('pan','full');$('#pclose').innerHTML=I('x')+'<span class="pclose-t">Carte</span>';$('#pclose').style.padding='0 12px';$('#pclose').style.gap='6px';$('#pclose').style.display='inline-flex';$('#pclose').style.alignItems='center';document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v));if(v==='chat'){unread=0}render(true)}
+function openView(v){if(v==='shop'){toast(`${I('lock')} La boutique est fermée pour le moment. Elle ouvrira plus tard.`);return}facMsg='';view=v;$('#panel').hidden=false;document.body.classList.add('pan','full');$('#pclose').innerHTML=I('x')+'<span class="pclose-t">Carte</span>';$('#pclose').style.padding='0 12px';$('#pclose').style.gap='6px';$('#pclose').style.display='inline-flex';$('#pclose').style.alignItems='center';{const EG=['res','eco','fab','market'];document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v||(b.dataset.v==='eco'&&EG.includes(v))))}if(v==='chat'){unread=0}render(true)}
 function closePanel(){view=null;$('#panel').hidden=true;document.body.classList.remove('pan','full');document.querySelectorAll('#nav button').forEach(b=>b.classList.remove('on'));sel=null;dirty=true;attackCfg=null}
 function selectZone(i,cj){sel=i;selCity=cj;attackCfg=null;dirty=true;view='zone';$('#panel').hidden=false;document.body.classList.remove('full');document.body.classList.add('pan');$('#pclose').innerHTML=I('x');$('#pclose').style.padding='';document.querySelectorAll('#nav button').forEach(b=>b.classList.remove('on'));render(true);if(tr.k<fitK*3)flyTo(i)}
 
@@ -1197,12 +1197,14 @@ function ptax(){return state.ptax||(state.ptax={champ:10,usine:10,puits:10})}
 function taxPayers(){if(!state.fac)return 0;return Math.max(0,(state.fac.mem||1)-1)+3*Math.max(0,myZones().length-1)}
 function taxRevenue(){const n=taxPayers();if(!n)return 0;const t=ptax();return n*(PTB.champ*t.champ+PTB.usine*t.usine+PTB.puits*t.puits)/100}
 function citizenTax(){if(state.citizen!=null&&state.home!=null){const b=bot(state.owner[state.home]);return b?b.tax/100:0}return 0}
+const lvP=l=>l>0?Math.pow(1.5,l-1):0;
+const SOL_PAY=.2;function armySize(){return (state.res.s|0)+myZones().reduce((a,i)=>a+(state.gar[i]|0),0)+(state.mv||[]).filter(m=>m.own==='P').reduce((a,m)=>a+(m.s|0),0)}
 function income(){const mult=(1+Math.min(.5,((state.fac?.mem||1)-1)*.02))*(isPrem()?1.1:1);let w=0,o=0,m=0,fe=0;
  const zs=myZones();if(state.citizen!=null&&state.home!=null)zs.push(state.home);
- for(const i of zs){if(contaminated(i))continue;w+=120*early()*blv(i,'champ')*champYield(i)*dmgF(i,'champ')*mult*(law('agri')?1.25:1)*(law('curfew')?.9:1);o+=20*early()*blv(i,'puits')*dmgF(i,'puits')*mult*(law('petro')?1.25:1)*(law('curfew')?.9:1);fe+=25*early()*blv(i,'mine')*dmgF(i,'mine')*mult*(law('curfew')?.9:1)}
+ for(const i of zs){if(contaminated(i))continue;w+=60*lvP(blv(i,'champ'))*champYield(i)*dmgF(i,'champ')*mult*(law('agri')?1.25:1)*(law('curfew')?.9:1);o+=12*lvP(blv(i,'puits'))*dmgF(i,'puits')*mult*(law('petro')?1.25:1)*(law('curfew')?.9:1);fe+=15*lvP(blv(i,'mine'))*dmgF(i,'mine')*mult*(law('curfew')?.9:1)}
  const mb=state.member&&bot(state.member);const ct=Math.max(citizenTax(),mb?(mb.tax??15)/100:0);w*=1-ct;o*=1-ct;fe*=1-ct;m+=taxRevenue();
  return {wheat:w,oil:o,money:m,iron:fe}}
-const bcost=(k,l)=>Math.round(B[k].cost*Math.pow(1.8,l-1)*(k==='fort'&&law('fort')?.7:1));
+const bcost=(k,l)=>Math.round(B[k].cost*Math.pow(1.6,l-1)*(k==='fort'&&law('fort')?.7:1));
 const BTF=[.03,.06,.12,.2,.3,.4,.5];const TF=.5;const btime=(k,l)=>TF*B[k].h*Math.pow(1.4,l-1)*(BTF[l-1]||.6)*(early()>2?.6:early()>1?.8:1);
 const early=()=>state.t<32?5:state.t<80?2:1;
 function canPlace(i,k){const z=Z[i];if(k==='champ'&&i===state.home&&!champs())return true;const t=B[k].ter;if(t==='coast')return !!z.co;return [...z.k].some(c=>t.includes(c))}
@@ -1546,7 +1548,7 @@ function botHourly(){if(!MP)chefTick();if(!MP&&state.home!=null&&Math.random()<.
 function step(dh){state.t+=dh;if(state.mv.some(m=>m.kind==='scout'))state.mv=state.mv.filter(m=>m.kind!=='scout');
  pressStep(dh);
  if(!state.trip){const L=myLoc();if(L!=null&&state.owner[L]!=='P'&&L!==state.home)snapZone(L)}
- if(state.bank>0)state.bank*=Math.pow(1.0175,dh/24);
+ 
  if(state.spies&&state.spies.length)for(const S of state.spies){if(S.ready!=null&&!S.rep&&state.t>=S.ready){S.rep=1;S.next=state.t+SPY_EVERY;spyReport(S,true)}else if(S.rep&&S.next!=null&&state.t>=S.next&&state.t<S.t1){S.next=state.t+SPY_EVERY;spyReport(S,false)}}
   if(state.spies&&state.spies.length)for(const S of state.spies.slice())if(state.t>=S.t1||(state.owner[S.z]==='P')){state.spies.splice(state.spies.indexOf(S),1);state.res.spy++;toast(`${I('target')} Mission terminée à ${esc(Z[S.z].n)} : ton espion rentre.`)}
  rankTick();tradeTick();
@@ -1560,6 +1562,7 @@ function step(dh){state.t+=dh;if(state.mv.some(m=>m.kind==='scout'))state.mv=sta
  const cap=factoryCap();if(state.prod.length&&cap>0){let budget=cap*dh;while(state.prod.length&&budget>0){const p=state.prod[0];const u=Math.min(budget,p.left);p.left-=u;budget-=u;if(p.left<=1e-9){state.prod.shift();const it=IT[p.k];if(p.k==='armes')state.res.armes+=10;else state.res[p.k]++;gainXP(8);toast(`${I(it.ic)} L’usine a terminé : <b>${it.n}</b>`,'good')}}}
  battleTick();
  const inc=income();state.wheat+=inc.wheat*dh;state.oil+=inc.oil*dh;state.money+=inc.money*dh;state.iron+=inc.iron*dh;entStep(dh);
+ {const nS=armySize();const due=nS*SOL_PAY*dh;if(due>0){if(state.money>=due){state.money-=due;state.unpaid=0}else{state.money=0;state.unpaid=(state.unpaid||0)+dh;const lost=Math.floor(state.res.s*.03*dh+Math.random());if(lost>0&&state.res.s>0){state.res.s=Math.max(0,state.res.s-lost)}if(!state.unpaidT||state.t-state.unpaidT>3){state.unpaidT=state.t;toast(`${I('helmet')} Tu ne peux plus payer tes soldats : certains désertent. Vends des ressources pour remonter ton argent.`,'bad','v:eco')}}}}
  for(const m of state.mv.slice())if(state.t>=m.t1+(m.remote&&m.kind==='attack'?8/3600*(state.speed||1):0)){state.mv.splice(state.mv.indexOf(m),1);if(!m.remote)resolve(m)}
  if(state.t>=(state.wwT||0)){state.wwT=state.t+rnd(5,12);worldWar(false)}
  const h=Math.floor(state.t);if(h>state.lastHour){state.lastHour=h;botHourly()}
@@ -2374,7 +2377,7 @@ function empFlow(e,dh){e.emp=e.emp||[];const slots=EMP_SLOTS(e.l);
 function empStep(dh){const e=state.ent;if(!e)return;empFlow(e,dh);if(!e.emp.length)return;
  for(const w of e.emp){const f=empOut(w.lv)*dh;if(e.sec==='agro'){const g=150*f;state.money+=g;e.earned=(e.earned||0)+g;w.made=(w.made||0)+g}else if(e.sec==='transp'){const g=90*f;state.money+=g;e.earned=(e.earned||0)+g;w.made=(w.made||0)+g}else if(e.sec==='metal'){const g=30*f;state.iron+=g;e.earned=(e.earned||0)+g;w.made=(w.made||0)+g}else if(e.sec==='arme'){const need=24*f;const r=Math.min(1,state.iron/Math.max(1e-9,need));state.iron-=need*r;e.acc=(e.acc||0)+12*f*r;w.made=(w.made||0)+12*f*r}}
  const pay=e.emp.reduce((s,w)=>s+empSal(w.lv),0)*dh;if(state.money>=pay){state.money-=pay;e.paid=(e.paid||0)+pay}else{state.money=Math.max(0,state.money);e.emp.sort((a,b)=>empSal(b.lv)-empSal(a.lv));const q=e.emp.shift();toast(`${I('brief')} <b>${esc(q.n)}</b> a démissionné : tu n’avais plus de quoi payer son salaire.`,'bad')}}
-function entStep(dh){const e=state.ent;if(!e)return;empStep(dh);const l=e.l;e.acc=e.acc||0;
+function entStep(dh){return;const e=state.ent;if(!e)return;empStep(dh);const l=e.l;e.acc=e.acc||0;
  if(e.sec==='agro'){const g=150*l*dh;state.money+=g;e.earned=(e.earned||0)+g}
  else if(e.sec==='transp'){const g=90*l*dh;state.money+=g;e.earned=(e.earned||0)+g}
  else if(e.sec==='metal'){const g=30*l*dh;state.iron+=g;e.earned=(e.earned||0)+g}
@@ -2497,20 +2500,19 @@ function merchHTML(){let h='';{const pr=state.wp*(state.wpB>state.t?1.5:1);const
  return h}
 
 function advTag(k){return k==='sell'?'<span class="adv sell">▲ Bon moment pour vendre</span>':'<span class="adv buy">▼ Bon moment pour acheter</span>'}
-function ecoHub(cur){const T=[['res','coinstack','Ressources','ce que tu as'],['eco','factory','Économie','ce que tu gagnes'],['market','cart','Marché','acheter · vendre']];
+function ecoHub(cur){const T=[['eco','factory','Production','bâtiments · revenus'],['res','coinstack','Ressources','ce que tu as'],['fab','gear','Usine','fabriquer'],['market','cart','Marché','acheter · vendre']];
  const S=[['factory','Construis','champs, mines, puits'],['wheat','Produis','blé, fer, pétrole'],['cart','Vends','au Marché'],['coin','Gagne','de l’argent']];
  return `<div class="ehub fs"><div class="etabs">${T.map(([k,ic,n,s])=>`<button data-go="${k}" class="${k===cur?'on':''}">${I(ic)}<span><b>${n}</b><small>${s}</small></span></button>`).join('')}</div>
  <div class="eloop">${S.map(([ic,n,s],j)=>`<div class="estep">${I(ic)}<b>${n}</b><small>${s}</small></div>${j<S.length-1?'<span class="earr">›</span>':''}`).join('')}<span class="earr back" title="Et on recommence">↺</span></div></div>`}
-function vEco(){const inc=income();let h='';
+function vEco(){const inc=income();let h=ecoHub('eco');{const nS=armySize();const pay=nS*SOL_PAY;const wv=inc.wheat*(state.wp||1);h+=`<div class="sec fs"><h3>${I('coin')} Bilan par heure</h3><div class="card"><div class="kv"><div><span>Blé produit</span><b>+${fmt(inc.wheat)} blé</b><small class="muted">≈ ${fmt(wv)} $ chez le marchand</small></div><div><span>Fer produit</span><b>+${fmt(inc.iron)} fer</b></div><div><span>Pétrole produit</span><b>+${fmt(inc.oil)} pétrole</b></div><div><span>Solde de tes ${fmt(nS)} soldats</span><b style="color:${pay>0?'#ff8a8a':'inherit'}">−${fmt(pay)} $</b><small class="muted">${String(SOL_PAY).replace('.',',')} $ par soldat</small></div></div><div class="muted" style="margin-top:8px">Tes bâtiments produisent des ressources. Tu gagnes de l’argent en les vendant (au marchand pour le blé, aux autres joueurs au Marché). Si tu ne peux plus payer tes soldats, certains désertent.</div></div></div>`}
  
- {const bk=Math.floor(state.bank||0),m=Math.floor(state.money);h+=`<div class="sec fs"><h3>${I('lock')} Banque</h3><div class="card"><div class="kv" style="margin-bottom:10px"><div><span>Sur ton compte</span><b>${fmt(bk)} $</b></div><div><span>Dans ta poche</span><b>${fmt(m)} $</b></div><div><span>Intérêts</span><b>+1,75 % / jour</b></div></div>
-  <div class="muted" style="margin-bottom:10px">${I('shield','width:15px;height:15px;vertical-align:-3px;padding:0;background:none')} À l’abri des pillages · +1,75 % par jour</div>
+ {const bk=Math.floor(state.bank||0),m=Math.floor(state.money);h+=`<div class="sec fs"><h3>${I('lock')} Banque</h3><div class="card"><div class="kv" style="margin-bottom:10px"><div><span>Sur ton compte</span><b>${fmt(bk)} $</b></div><div><span>Dans ta poche</span><b>${fmt(m)} $</b></div><div><span>Rôle</span><b>coffre-fort</b></div></div>
+  <div class="muted" style="margin-bottom:10px">${I('shield','width:15px;height:15px;vertical-align:-3px;padding:0;background:none')} À l’abri des pillages quand ta ville est conquise</div>
   <div class="row" style="gap:8px;flex-wrap:wrap"><input type="number" min="1" id="bk-n" value="${Math.max(1,Math.min(m,1000))}" style="width:130px"><button class="btn pri" data-bk="in">Déposer</button><button class="btn" data-bk="out">Retirer</button><button class="btn sm" data-bk="allin" ${m<1?'disabled':''}>Tout déposer</button><button class="btn sm" data-bk="allout" ${bk<1?'disabled':''}>Tout retirer</button></div></div></div>`}
- h+=entCard();
  h+=`<div class="sec"><h3>${I('factory')} Fabrication</h3><div class="card row"><span class="grow">Armes, tanks, navires, avions et missiles se fabriquent dans ton usine.${state.prod.length?` <b>${state.prod.length} en cours</b>.`:''}</span><button class="btn sm pri" data-go="fab">${I('factory')} Ouvrir la fabrication</button></div></div>`;
  const zs=myZones();if(state.citizen!=null&&state.home!=null)zs.unshift(state.home);
  h+=`<div class="sec"><h3>${I('home')} Mes zones (${zs.length})</h3>${zs.length?zs.map(i=>`<button class="card row" style="width:100%;text-align:left;color:inherit" data-z="${i}"><span class="sw" style="background:${ownerColor(state.owner[i])}"></span><span class="grow"><b>${esc(Z[i].n)}</b><br><span class="muted">${Object.entries(state.bld[i]||{}).filter(e=>e[1]).map(([k,l])=>B[k].n+' '+l).join(' · ')||'Aucun bâtiment'}</span></span>${state.cq.find(q=>q.z===i)?'<span class="tag">Chantier</span>':''}</button>`).join(''):'<div class="muted">Choisis d’abord une ville sur la carte.</div>'}</div>`;
- return ['Économie','Ta banque, ton entreprise et tes zones',h]}
+ return ['Économie','Ce que tu produis, ce que tu dépenses, ta banque',h]}
 
 function vArmy(){const r=state.res;let h='';{const tv=unitTier({own:'P',mode:'tank'}),ts=unitTier({own:'P',mode:'pied'});h+=`<div class="card fs row" style="gap:10px;margin-bottom:10px">${I('star','width:20px;height:20px;color:var(--acc)')}<span class="grow"><b>Niveau de tes unités</b> · véhicules <b>${tierName(tv)}</b> (niveau de ton usine) · soldats <b>${tierName(ts)}</b> (niveau de ta base militaire). Plus le niveau monte, plus tes bateaux, tanks, avions et soldats sont gros et impressionnants sur la carte.</span></div>`}const gt=myZones().reduce((s,i)=>s+(state.gar[i]||0),0);
  h+=`<div class="kv sec"><div><span>${I('helmet','width:18px;height:18px;vertical-align:-4px;margin-right:6px;padding:0;background:none;color:#ff7a45')}Soldats en réserve</span><b>${fmt(r.s)}</b></div><div><span>${I('shield','width:18px;height:18px;vertical-align:-4px;margin-right:6px;padding:0;background:none;color:#ff7a45')}En garnison</span><b>${fmt(gt)}</b></div><div><span>${I('rifle','width:18px;height:18px;vertical-align:-4px;margin-right:6px;padding:0;background:none;color:#ff7a45')}Armes</span><b>${fmt(r.armes)}</b></div><div><span>${I('tank','width:18px;height:18px;vertical-align:-4px;margin-right:6px;padding:0;background:none;color:#ff7a45')}Tanks</span><b>${r.tank}</b></div><div><span>${I('ship','width:18px;height:18px;vertical-align:-4px;margin-right:6px;padding:0;background:none;color:#ff7a45')}Navires</span><b>${r.bateau}</b></div><div><span>${I('plane','width:18px;height:18px;vertical-align:-4px;margin-right:6px;padding:0;background:none;color:#ff7a45')}Avions</span><b>${r.avion}</b></div><div><span>${I('missile','width:18px;height:18px;vertical-align:-4px;margin-right:6px;padding:0;background:none;color:#ff7a45')}Missiles</span><b>${r.missile}</b></div><div><span>${I('rad','width:18px;height:18px;vertical-align:-4px;margin-right:6px;padding:0;background:none;color:#ff7a45')}Bombes nucléaires</span><b>${r.nuke}</b></div></div>`;
@@ -2521,7 +2523,7 @@ function vArmy(){const r=state.res;let h='';{const tv=unitTier({own:'P',mode:'ta
  h+=`<div class="sec"><h3>${I('target')} Espions</h3><div class="card"><div>Tu as <b>${state.res.spy}</b> espion(s). Un espion révèle pendant 2 jours les bâtiments et les soldats qui défendent une zone. Sur place, il peut aussi voler des matériaux ou saboter.</div><button class="btn" style="margin-top:10px" data-a="buyspy" ${state.money<SPYC?'disabled':''}>${I('plus')} Recruter un espion · ${fmt(SPYC)} $</button></div></div>`;
  h+=`<div class="sec"><h3>${I('plane')} Transports</h3><div class="muted">À pied 5 km/h · Tanks 50 km/h · Navires 40 km/h (port requis) · Avions 850 km/h (partout ; un aéroport double leur capacité). Tous les trajets sont bien plus rapides que dans la réalité. Tanks, navires et avions consomment du pétrole.</div></div>`;
  return ['Armée','Recrute, équipe et envoie tes troupes',`<div class="info"><b>Comment ça marche :</b> recrute des soldats → équipe-les d’armes (puissance ×2) → clique une zone sur la carte pour l’attaquer. Les tanks, navires et avions vont plus vite mais consomment du pétrole.</div>`+h]}
-function vFab(){return ['Fabrication','Armes, tanks, navires, avions et missiles, fabriqués dans ton usine',fabHTML()]}
+function vFab(){return ['Usine','Armes, tanks, navires, avions et missiles, fabriqués dans ton usine',ecoHub('fab')+fabHTML()]}
 
 const LIST_P={petrole:.4,fer:.4,armes:.28,tank:.12,bateau:.08,avion:.08,missile:.03,nuke:.004,decon:.06};
 const LIST_Q={petrole:[10,60],fer:[1,6],armes:[1,4]};
@@ -2842,7 +2844,7 @@ function save(){try{state.lastReal=Date.now();if(!window.__wcReset)localStorage.
 setInterval(save,5000);addEventListener('visibilitychange',()=>{if(document.hidden)save()});
 function loadState(){let s=null;try{s=JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){}
  const hot=window.claude?.hot?.data;if(hot&&hot.v===1)s=hot;if(s&&s.rid!=='r11')s=null;
- if(s&&s.v===1){const topUp=!s.sb1;state=Object.assign(fresh(),s);if(topUp){state.sb1=1;state.money+=4000;setTimeout(()=>toast(`${I('coin')} Bonus de départ : <b>+4 000 $</b> pour construire tes premiers bâtiments.`,'good'),1200)}for(const k of MK){if(state.mk[k]==null)state.mk[k]=1;if(state.mkTr[k]==null)state.mkTr[k]=0}if(state.iron==null)state.iron=0;state.mkH=state.mkH||{};state.wpH=state.wpH||[];const away=(Date.now()-(s.lastReal||Date.now()))/1000*state.speed/3600;const h=Math.min(away,72);const dAway=(Date.now()-(s.lastReal||Date.now()))/864e5;if(dAway>30){const f=Math.pow(.95,dAway-30);for(const z of Object.keys(state.owner))if(state.owner[z]==='P'){state.gar[z]=Math.max(1,Math.round((state.gar[z]||0)*f));const bl=state.bld[z];if(bl&&bl.fort)bl.fort=Math.max(0,bl.fort-Math.floor((dAway-30)/10))}setTimeout(()=>toast(`Tu étais absent depuis ${Math.round(dAway)} jours : tes garnisons et fortifications se sont affaiblies.`,'bad'),1200)}
+ if(s&&s.v===1){const topUp=!s.sb1;state=Object.assign(fresh(),s);if(topUp){state.sb1=1;state.money+=0;setTimeout(()=>toast(`${I('coin')} Bonus de départ : <b>+4 000 $</b> pour construire tes premiers bâtiments.`,'good'),1200)}for(const k of MK){if(state.mk[k]==null)state.mk[k]=1;if(state.mkTr[k]==null)state.mkTr[k]=0}if(state.iron==null)state.iron=0;state.mkH=state.mkH||{};state.wpH=state.wpH||[];const away=(Date.now()-(s.lastReal||Date.now()))/1000*state.speed/3600;const h=Math.min(away,72);const dAway=(Date.now()-(s.lastReal||Date.now()))/864e5;if(dAway>30){const f=Math.pow(.95,dAway-30);for(const z of Object.keys(state.owner))if(state.owner[z]==='P'){state.gar[z]=Math.max(1,Math.round((state.gar[z]||0)*f));const bl=state.bld[z];if(bl&&bl.fort)bl.fort=Math.max(0,bl.fort-Math.floor((dAway-30)/10))}setTimeout(()=>toast(`Tu étais absent depuis ${Math.round(dAway)} jours : tes garnisons et fortifications se sont affaiblies.`,'bad'),1200)}
   if(h>.2){const RK=['money','wheat','oil','iron'];const b0={};for(const k of RK)b0[k]=state[k]||0;let r=h;while(r>0){const d=Math.min(r,.5);step(d);r-=d}let gm=0;for(const k of RK){const g=(state[k]||0)-b0[k];if(g>0){state[k]-=g/2;if(k==='money')gm=g/2}}setTimeout(()=>toast(`${I('clock')} Pendant ton absence, tes zones ont produit à moitié de leur rythme${gm>=1?` : <b>+${fmt(Math.round(gm))} $</b>`:''}.`),900)}
   return}
  state=fresh();state.rid='r11';if(!MP){seedBots();
