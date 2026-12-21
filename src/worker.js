@@ -56,6 +56,10 @@ async function ensureSchema(db) {
   ]);
   try { await db.prepare(`ALTER TABLE players ADD COLUMN fill INTEGER DEFAULT 0`).run(); } catch (e) {}
   try { await db.prepare(`ALTER TABLE players ADD COLUMN eco TEXT`).run(); } catch (e) {}
+  try { await db.prepare(`ALTER TABLE members ADD COLUMN st TEXT DEFAULT 'cit'`).run(); } catch (e) {}
+  try { await db.prepare(`ALTER TABLE members ADD COLUMN tc INTEGER`).run(); } catch (e) {}
+  try { await db.prepare(`ALTER TABLE players ADD COLUMN taxr INTEGER DEFAULT 10`).run(); } catch (e) {}
+  try { await db.prepare(`CREATE TABLE IF NOT EXISTS taxpool (chief TEXT PRIMARY KEY, amt REAL NOT NULL DEFAULT 0)`).run(); } catch (e) {}
   try { await db.prepare(`ALTER TABLE zones ADD COLUMN bld TEXT`).run(); } catch (e) {}
   const ep = await db.prepare(`SELECT v FROM world_meta WHERE k = 'epoch'`).first();
   if (!ep || ep.v < WORLD_EPOCH) {
@@ -141,7 +145,7 @@ function filterText(s) {
 async function autoLog(db, uid, kind, txt, now) { try { await db.prepare(`INSERT INTO modlog (uid, kind, txt, t) VALUES (?, ?, ?, ?)`).bind(uid, kind, String(txt).slice(0, 300), now).run(); } catch (e) {} }
 
 async function advanceBattles(db, now) {
-  const STALE = 20000, STEP = 900000; // 0,25 h de jeu = 15 min réelles
+  const STALE = 20000, STEP = 450000; // une étape de combat = 7,5 min réelles (temps divisé par 2)
   const rows = (await db.prepare(`SELECT uid, data FROM sbattles`).all()).results || [];
   for (const r of rows) {
     let list; try { list = JSON.parse(r.data); } catch (e) { continue; }
@@ -366,7 +370,9 @@ async function handleApi(req, env, url, deps = {}) {
   if (path.startsWith('/api/fac')) {
     if (user.banned) return json({ user: publicUser(user) }, 403);
     const POSTS = ['eco', 'def', 'int', 'ext'];
-    const TERM = 15 * 86400000, VOTE = 24 * 3600000;
+    const TERM = 15 * 86400000, VOTE = 24 * 3600000, STAY = 3 * 86400000;
+    const leftTxt = (ms) => { const h = ms / 3600000; return h >= 24 ? Math.ceil(h / 24) + ' j' : h >= 1 ? Math.ceil(h) + ' h' : Math.max(1, Math.ceil(ms / 60000)) + ' min'; };
+    const lockedStay = async () => { const m = await db.prepare(`SELECT st, tc, t FROM members WHERE uid = ?`).bind(user.id).first(); if (m && (m.st || 'cit') === 'cit') { const since = m.tc || m.t || 0; if (now - since < STAY) return STAY - (now - since); } return 0; };
     const pName = async (uid) => ((await db.prepare(`SELECT name FROM players WHERE uid = ?`).bind(uid).first()) || {}).name || 'Joueur';
     const myFac = async () => {
       const me = await db.prepare(`SELECT fac FROM players WHERE uid = ?`).bind(user.id).first();
@@ -403,13 +409,15 @@ async function handleApi(req, env, url, deps = {}) {
       const F = await myFac();
       if (!F) return json({ fac: null });
       await resolve(F.chief);
-      const chief = await db.prepare(`SELECT name, fac, color FROM players WHERE uid = ?`).bind(F.chief).first();
-      const mem = (await db.prepare(`SELECT m.uid, p.name FROM members m LEFT JOIN players p ON p.uid = m.uid WHERE m.chief = ? ORDER BY m.t`).bind(F.chief).all()).results || [];
+      const chief = await db.prepare(`SELECT name, fac, color, taxr FROM players WHERE uid = ?`).bind(F.chief).first();
+      let collected = 0;
+      if (F.role === 'chef') { const tp = await db.prepare(`SELECT amt FROM taxpool WHERE chief = ?`).bind(F.chief).first(); if (tp && tp.amt > 0) { collected = tp.amt; await db.prepare(`UPDATE taxpool SET amt = 0 WHERE chief = ?`).bind(F.chief).run(); } }
+      const mem = (await db.prepare(`SELECT m.uid, m.st, m.tc, m.t, p.name FROM members m LEFT JOIN players p ON p.uid = m.uid WHERE m.chief = ? ORDER BY m.t`).bind(F.chief).all()).results || [];
       const mins = (await db.prepare(`SELECT m.post, m.uid, m.t, p.name FROM ministers m LEFT JOIN players p ON p.uid = m.uid WHERE m.chief = ?`).bind(F.chief).all()).results || [];
       const cs = (await db.prepare(`SELECT c.id, c.post, c.uid, c.t1, p.name, (SELECT COALESCE(SUM(yes),0) FROM cvotes WHERE cid = c.id) y, (SELECT COALESCE(SUM(1-yes),0) FROM cvotes WHERE cid = c.id) n, (SELECT yes FROM cvotes WHERE cid = c.id AND uid = ?) mine FROM cands c LEFT JOIN players p ON p.uid = c.uid WHERE c.chief = ? AND c.status = 'open' ORDER BY c.t1`).bind(user.id, F.chief).all()).results || [];
       const ministers = {}; for (const m of mins) ministers[m.post] = { uid: m.uid, name: m.name || 'Joueur', end: m.t + TERM, me: m.uid === user.id };
-      return json({ fac: chief.fac, color: chief.color, chief: F.chief, chiefName: chief.name, role: F.role, me: user.id, voters: mem.length + 1,
-        members: mem.map(m => ({ uid: m.uid, name: m.name || 'Joueur', me: m.uid === user.id })), ministers,
+      return json({ fac: chief.fac, color: chief.color, chief: F.chief, chiefName: chief.name, role: F.role, me: user.id, tax: chief.taxr == null ? 10 : chief.taxr, collected, voters: mem.filter(m => (m.st || 'cit') === 'cit').length + 1,
+        members: mem.map(m => ({ uid: m.uid, name: m.name || 'Joueur', me: m.uid === user.id, st: m.st || 'cit', tc: m.tc || m.t, t: m.t })), ministers, stay: STAY,
         cands: cs.map(c => ({ id: c.id, post: c.post, name: c.name || 'Joueur', me: c.uid === user.id, end: c.t1, yes: c.y, no: c.n, mine: c.mine })) });
     }
     if (path === '/api/fac/join' && req.method === 'POST') {
@@ -418,15 +426,59 @@ async function handleApi(req, env, url, deps = {}) {
       if (chief === user.id) return json({ error: 'C’est ta propre faction.' }, 400);
       const c = await db.prepare(`SELECT fac FROM players WHERE uid = ?`).bind(chief).first();
       if (!c || !c.fac) return json({ error: 'Cette faction n’existe plus.' }, 404);
+      const me0 = await db.prepare(`SELECT fac FROM players WHERE uid = ?`).bind(user.id).first();
+      if (me0 && me0.fac) return json({ error: 'Tu es chef d’une faction : quitte-la d’abord.' }, 400);
+      const cur = await db.prepare(`SELECT chief FROM members WHERE uid = ?`).bind(user.id).first();
+      if (cur && cur.chief === chief) return json({ ok: true });
+      { const l = await lockedStay(); if (l) return json({ error: `Tu es citoyen depuis moins de 3 jours : tu pourras partir dans ${leftTxt(l)}, sauf si ton chef t’expulse.` }, 403); }
       await db.prepare(`DELETE FROM ministers WHERE uid = ?`).bind(user.id).run();
       await db.prepare(`UPDATE cands SET status = 'lost' WHERE uid = ? AND status = 'open'`).bind(user.id).run();
-      await db.prepare(`INSERT INTO members (uid, chief, t) VALUES (?, ?, ?) ON CONFLICT(uid) DO UPDATE SET chief = excluded.chief, t = excluded.t`).bind(user.id, chief, now).run();
+      await db.prepare(`INSERT INTO members (uid, chief, t, st, tc) VALUES (?, ?, ?, 'res', NULL) ON CONFLICT(uid) DO UPDATE SET chief = excluded.chief, t = excluded.t, st = 'res', tc = NULL`).bind(user.id, chief, now).run();
       return json({ ok: true });
     }
     if (path === '/api/fac/leave' && req.method === 'POST') {
+      { const l = await lockedStay(); if (l) return json({ error: `Tu es citoyen depuis moins de 3 jours : tu pourras partir dans ${leftTxt(l)}, sauf si ton chef t’expulse.` }, 403); }
       await db.prepare(`DELETE FROM members WHERE uid = ?`).bind(user.id).run();
       await db.prepare(`DELETE FROM ministers WHERE uid = ?`).bind(user.id).run();
       await db.prepare(`UPDATE cands SET status = 'lost' WHERE uid = ? AND status = 'open'`).bind(user.id).run();
+      return json({ ok: true });
+    }
+    if (path === '/api/fac/settax' && req.method === 'POST') {
+      const b = await req.json().catch(() => ({}));
+      const F = await myFac();
+      if (!F || F.role !== 'chef') return json({ error: 'Seul le chef fixe les impôts.' }, 403);
+      const r = Math.max(0, Math.min(30, Math.round(Number(b.r) || 0)));
+      await db.prepare(`UPDATE players SET taxr = ? WHERE uid = ?`).bind(r, user.id).run();
+      return json({ ok: true, tax: r });
+    }
+    if (path === '/api/fac/pay' && req.method === 'POST') {
+      const b = await req.json().catch(() => ({}));
+      const F = await myFac();
+      if (!F || F.role !== 'membre') return json({ ok: true });
+      const amt = Math.max(0, Math.min(1000000, Number(b.amt) || 0));
+      if (amt > 0) await db.prepare(`INSERT INTO taxpool (chief, amt) VALUES (?, ?) ON CONFLICT(chief) DO UPDATE SET amt = amt + excluded.amt`).bind(F.chief, amt).run();
+      return json({ ok: true });
+    }
+    if ((path === '/api/fac/accept' || path === '/api/fac/kick') && req.method === 'POST') {
+      const b = await req.json().catch(() => ({}));
+      const uid = String(b.uid || '');
+      const F = await myFac();
+      if (!F) return json({ error: 'Tu n’as pas de faction.' }, 400);
+      const isMin = !!(await db.prepare(`SELECT 1 FROM ministers WHERE chief = ? AND uid = ?`).bind(F.chief, user.id).first());
+      const m = await db.prepare(`SELECT st FROM members WHERE uid = ? AND chief = ?`).bind(uid, F.chief).first();
+      if (!m) return json({ error: 'Ce joueur n’est pas dans ta faction.' }, 404);
+      const st = m.st || 'cit';
+      if (path === '/api/fac/accept') {
+        if (F.role !== 'chef' && !isMin) return json({ error: 'Seuls le chef et les ministres peuvent accorder la citoyenneté.' }, 403);
+        if (st === 'cit') return json({ ok: true });
+        await db.prepare(`UPDATE members SET st = 'cit', tc = ? WHERE uid = ?`).bind(now, uid).run();
+        return json({ ok: true });
+      }
+      if (uid === user.id) return json({ error: 'Tu ne peux pas t’expulser toi-même.' }, 400);
+      if (F.role !== 'chef' && !(isMin && st === 'res')) return json({ error: 'Seul le chef peut expulser un citoyen. Les ministres peuvent refuser un résident.' }, 403);
+      await db.prepare(`DELETE FROM members WHERE uid = ?`).bind(uid).run();
+      await db.prepare(`DELETE FROM ministers WHERE uid = ?`).bind(uid).run();
+      await db.prepare(`UPDATE cands SET status = 'lost' WHERE uid = ? AND status = 'open'`).bind(uid).run();
       return json({ ok: true });
     }
     if (path === '/api/fac/candidate' && req.method === 'POST') {
@@ -436,6 +488,7 @@ async function handleApi(req, env, url, deps = {}) {
       const F = await myFac();
       if (!F) return json({ error: 'Rejoins d’abord une faction.' }, 400);
       if (F.role === 'chef') return json({ error: 'Le chef ne peut pas être ministre.' }, 400);
+      { const mm = await db.prepare(`SELECT st FROM members WHERE uid = ?`).bind(user.id).first(); if (mm && (mm.st || 'cit') !== 'cit') return json({ error: 'Tu dois d’abord devenir citoyen pour te présenter.' }, 403); }
       await resolve(F.chief);
       if (await db.prepare(`SELECT 1 FROM ministers WHERE chief = ? AND post = ?`).bind(F.chief, post).first()) return json({ error: 'Ce poste est déjà occupé.' }, 400);
       if (await db.prepare(`SELECT 1 FROM ministers WHERE chief = ? AND uid = ?`).bind(F.chief, user.id).first()) return json({ error: 'Tu es déjà ministre.' }, 400);
@@ -449,6 +502,7 @@ async function handleApi(req, env, url, deps = {}) {
       if (!F) return json({ error: 'Rejoins d’abord une faction.' }, 400);
       const c = await db.prepare(`SELECT * FROM cands WHERE id = ? AND chief = ? AND status = 'open'`).bind(b.id | 0, F.chief).first();
       if (!c || c.t1 <= now) return json({ error: 'Ce vote est terminé.' }, 400);
+      if (F.role !== 'chef') { const mm = await db.prepare(`SELECT st FROM members WHERE uid = ?`).bind(user.id).first(); if (mm && (mm.st || 'cit') !== 'cit') return json({ error: 'Seuls les citoyens peuvent voter.' }, 403); }
       await db.prepare(`INSERT INTO cvotes (cid, uid, yes) VALUES (?, ?, ?) ON CONFLICT(cid, uid) DO UPDATE SET yes = excluded.yes`).bind(c.id, user.id, b.yes ? 1 : 0).run();
       return json({ ok: true });
     }
