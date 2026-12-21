@@ -59,6 +59,7 @@ async function ensureSchema(db) {
   try { await db.prepare(`ALTER TABLE members ADD COLUMN st TEXT DEFAULT 'cit'`).run(); } catch (e) {}
   try { await db.prepare(`ALTER TABLE members ADD COLUMN tc INTEGER`).run(); } catch (e) {}
   try { await db.prepare(`ALTER TABLE players ADD COLUMN taxr INTEGER DEFAULT 10`).run(); } catch (e) {}
+  try { await db.prepare(`ALTER TABLE players ADD COLUMN pv INTEGER DEFAULT 0`).run(); } catch (e) {}
   try { await db.prepare(`CREATE TABLE IF NOT EXISTS market (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, k TEXT, q INTEGER, p INTEGER, t INTEGER)`).run(); await db.prepare(`CREATE TABLE IF NOT EXISTS mktrades (id INTEGER PRIMARY KEY AUTOINCREMENT, k TEXT, q INTEGER, p INTEGER, t INTEGER)`).run(); await db.prepare(`CREATE TABLE IF NOT EXISTS mkpay (uid TEXT PRIMARY KEY, amt REAL NOT NULL DEFAULT 0, sold TEXT)`).run(); } catch (e) {}
   try { await db.prepare(`CREATE TABLE IF NOT EXISTS bdone (uid TEXT, id INTEGER, z INTEGER, win INTEGER, t INTEGER, PRIMARY KEY (uid, id))`).run(); } catch (e) {}
   try { await db.prepare(`CREATE TABLE IF NOT EXISTS taxpool (chief TEXT PRIMARY KEY, amt REAL NOT NULL DEFAULT 0)`).run(); } catch (e) {}
@@ -541,7 +542,9 @@ async function handleApi(req, env, url, deps = {}) {
     const b = await req.json().catch(() => ({}));
     let changed = false;
     const p = b.prof || {};
-    const cur = await db.prepare(`SELECT name, fac, color, lvl, home, fill FROM players WHERE uid = ?`).bind(user.id).first();
+    const cur = await db.prepare(`SELECT name, fac, color, lvl, home, fill, pv FROM players WHERE uid = ?`).bind(user.id).first();
+    let profBack = null;
+    if (cur && (Number(p.pv) || 0) < (cur.pv || 0)) { profBack = { name: cur.name, fac: cur.fac, color: cur.color, home: cur.home, fill: cur.fill | 0, pv: cur.pv }; p.name = cur.name; p.fac = cur.fac; p.color = cur.color; p.home = cur.home; p.fill = cur.fill; }
     let fo = await db.prepare(`SELECT name, fac FROM forced WHERE uid = ?`).bind(user.id).first();
     const nv = { name: String(p.name || '').slice(0, 24), fac: String(p.fac || '').slice(0, 40), color: /^#[0-9a-f]{6}$/i.test(p.color || '') ? p.color : '#8e9aad', lvl: Math.max(1, Math.min(999, p.lvl | 0)), home: Number.isInteger(p.home) ? p.home : null };
     if (nv.name && filterText(nv.name).bad) { await autoLog(db, user.id, 'pseudo', nv.name, now); nv.name = 'Joueur-' + String(user.id).slice(-4); await db.prepare(`INSERT INTO forced (uid, name, fac) VALUES (?, ?, NULL) ON CONFLICT(uid) DO UPDATE SET name = excluded.name`).bind(user.id, nv.name).run(); }
@@ -554,7 +557,7 @@ async function handleApi(req, env, url, deps = {}) {
     const fill = p.fill ? 1 : 0;
     if (p.eco && typeof p.eco === 'object') { const e = {}; for (const k of ['money', 'gold', 'wheat', 'iron', 'oil', 'sol', 'gar', 'tank', 'bateau', 'avion', 'missile', 'nuke', 'spy', 'bank']) e[k] = Math.round(+p.eco[k] || 0); await db.prepare(`UPDATE players SET eco = ? WHERE uid = ?`).bind(JSON.stringify(e), user.id).run(); }
     if (cur && (cur.fill | 0) !== fill) changed = true;
-    await db.prepare(`UPDATE players SET name = ?, fac = ?, color = ?, lvl = ?, home = ?, fill = ? WHERE uid = ?`).bind(nv.name || 'Joueur-' + String(user.id).slice(-4), nv.fac, nv.color, nv.lvl, nv.home, fill, user.id).run();
+    await db.prepare(`UPDATE players SET name = ?, fac = ?, color = ?, lvl = ?, home = ?, fill = ?, pv = MAX(COALESCE(pv, 0), ?) WHERE uid = ?`).bind(nv.name || 'Joueur-' + String(user.id).slice(-4), nv.fac, nv.color, nv.lvl, nv.home, fill, profBack ? 0 : (Number(p.pv) || 0), user.id).run();
     if (Array.isArray(b.mv)) {
       const list = b.mv.filter(m => m && m.kind !== 'scout').slice(0, 100).map(m => ({ id: m.id | 0, from: m.from | 0, to: m.to | 0, mode: ['pied', 'tank', 'bateau', 'avion', 'missile'].includes(m.mode) ? m.mode : 'pied', kind: ['attack', 'move', 'scout', 'retreat', 'missile'].includes(m.kind) ? m.kind : 'move', s: Math.max(0, Math.min(1e7, m.s | 0)), tk: Math.max(0, m.tk | 0), av: Math.max(0, m.av | 0), r0: +m.r0 || now, r1: +m.r1 || now })).filter(m => m.r1 > now && m.r1 - now < 30 * 86400000);
       if (list.length) await db.prepare(`INSERT INTO moves (uid, data, until) VALUES (?, ?, ?) ON CONFLICT(uid) DO UPDATE SET data = excluded.data, until = excluded.until`).bind(user.id, JSON.stringify(list), Math.max(...list.map(m => m.r1))).run();
@@ -588,7 +591,7 @@ async function handleApi(req, env, url, deps = {}) {
     if (b.bl && typeof b.bl === 'object') for (const [z, L] of Object.entries(b.bl).slice(0, 500)) { if (loot[z]) continue; const clean = {}; if (L && typeof L === 'object') for (const [k, v] of Object.entries(L)) if (/^[a-z]{2,10}$/.test(k)) clean[k] = Math.max(0, Math.min(20, v | 0)); stmts.push(db.prepare(`UPDATE zones SET bld = ? WHERE z = ? AND uid = ?`).bind(JSON.stringify(clean), z | 0, user.id)); }
     if (stmts.length) await db.batch(stmts);
     if (changed) await bump();
-    return json({ ok: true, conflicts, btdone: btdone.map(x => x.id), v: await ver(), forced: fo ? { name: fo.name, fac: fo.fac } : null, loot });
+    return json({ ok: true, conflicts, profBack, btdone: btdone.map(x => x.id), v: await ver(), forced: fo ? { name: fo.name, fac: fo.fac } : null, loot });
   }
 
   if (path === '/api/world/strike' && req.method === 'POST') {
