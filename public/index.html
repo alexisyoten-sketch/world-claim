@@ -678,7 +678,7 @@ body.rm *,body.rm *::before,body.rm *::after{animation:none!important;transition
 const $=s=>document.querySelector(s);
 const esc=s=>String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const nf=new Intl.NumberFormat('fr-FR');
-const fmt=n=>{n=Math.floor(n);if(Math.abs(n)>=1e6)return (n/1e6).toFixed(1).replace('.',',')+' M';return nf.format(n)};
+const fmt=n=>{n=Math.floor(n);const a=Math.abs(n);const c=(v,u)=>{const d=Math.abs(v)<10?1:0;let t=v.toFixed(d);if(d)t=t.replace(/\.0$/,'');return t.replace('.',',')+u};if(a>=1e9)return c(Math.floor(n/1e8)/10,'Md');if(a>=1e6)return c(Math.abs(n)<1e7?Math.floor(n/1e5)/10:Math.floor(n/1e6),'M');if(a>=1000)return c(a<1e4?Math.floor(n/100)/10:Math.floor(n/1000),'k');return nf.format(n)};
 const rnd=(a,b)=>a+Math.random()*(b-a);
 const ri=(a,b)=>Math.floor(rnd(a,b+1));
 const pick=a=>a[Math.floor(Math.random()*a.length)];
