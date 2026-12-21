@@ -732,7 +732,8 @@ async function authLogin(cred){try{const r=await fetch('/api/login',{method:'POS
  authTok=d.token;try{localStorage.setItem('wc-auth',authTok)}catch(e){}applyServer(d.user,d.save)}catch(e){loginScreen('Connexion impossible, vérifie ta connexion internet.')}}
 function applyServer(u,sv){window.authUser=u;let prevUid=null;try{prevUid=localStorage.getItem('wc-auth-uid');localStorage.setItem('wc-auth-uid',u.id)}catch(e){}
  const local=(()=>{try{return localStorage.getItem(KEY)}catch(e){return null}})();
- if(sv&&sv!==local){window.__wcReset=true;try{localStorage.setItem(KEY,sv)}catch(e){}location.reload();return}
+ if(sv&&sv!==local){let keepLocal=false;try{const L=JSON.parse(local||'null'),S=JSON.parse(sv);keepLocal=!!(L&&S&&prevUid===u.id&&L.rid===S.rid&&(L.lastReal||0)>(S.lastReal||0))}catch(e){}
+  if(!keepLocal){window.__wcReset=true;try{localStorage.setItem(KEY,sv)}catch(e){}location.reload();return}}
  if(!sv&&prevUid&&prevUid!==u.id&&local){window.__wcReset=true;try{localStorage.removeItem(KEY)}catch(e){}location.reload();return}
  lastPushed=sv;authClose();pushSave();mpStart()}
 async function pushSave(keep){if(!authTok)return;let s=null;try{save();s=localStorage.getItem(KEY)}catch(e){}if(!s||s===lastPushed)return;
@@ -741,7 +742,7 @@ async function authLogout(){try{if(authTok)await fetch('/api/logout',{method:'PO
 async function authBoot(){if(!AUTH_ON)return;try{authTok=localStorage.getItem('wc-auth')}catch(e){}
  if(!authTok){loginScreen();}else{authGate('<p class="muted" style="margin-top:14px">Connexion…</p>');
   try{const r=await fetch('/api/me',{headers:authHdr()});const d=await r.json().catch(()=>({}));if(r.status===403)bannedScreen(d.user);else if(r.ok)applyServer(d.user,d.save);else{authTok=null;try{localStorage.removeItem('wc-auth')}catch(e){}loginScreen()}}catch(e){loginScreen('Serveur injoignable, réessaie dans un instant.')}}
- setInterval(()=>pushSave(),30000);addEventListener('visibilitychange',()=>{if(document.hidden)pushSave(true)})}
+ setInterval(()=>pushSave(),30000);addEventListener('visibilitychange',()=>{if(document.hidden)pushSave(true)});addEventListener('pagehide',()=>pushSave(true))}
 window.authLogout=authLogout;window.authLogin=authLogin;window.pushSave=pushSave;
 authBoot();
 $('#brand').style.cursor='pointer';$('#brand').title='Retour à la carte';$('#brand').onclick=()=>{closePanel();try{closePop()}catch(e){}const dr=$('#drawer');if(dr&&!dr.hidden)dr.hidden=true;$('#modal').hidden=true;$('#logopick').hidden=true};
