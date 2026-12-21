@@ -595,9 +595,12 @@ async function handleApi(req, env, url, deps = {}) {
     await db.prepare(`DELETE FROM strikes WHERE t < ? AND applied = 1`).bind(now - 86400000).run();
     return json({ ok: true });
   }
+  const facChief = async () => { const p = await db.prepare(`SELECT fac FROM players WHERE uid = ?`).bind(user.id).first(); if (p && p.fac) return user.id; const m = await db.prepare(`SELECT chief FROM members WHERE uid = ?`).bind(user.id).first(); return m ? m.chief : null; };
   if (path === '/api/chat' && req.method === 'GET') {
     const after = Number(url.searchParams.get('after') || 0);
-    const rows = (await db.prepare(`SELECT id, uid, name, ch, txt, t FROM chat WHERE id > ? ORDER BY id DESC LIMIT 80`).bind(after).all()).results || [];
+    const fc = await facChief();
+    const rows = (await db.prepare(`SELECT id, uid, name, ch, txt, t FROM chat WHERE id > ? AND (ch = 'monde' OR ch = ?) ORDER BY id DESC LIMIT 120`).bind(after, fc ? 'fac:' + fc : 'monde').all()).results || [];
+    for (const r of rows) if (r.ch && r.ch.startsWith('fac:')) r.ch = 'fac';
     return json({ msgs: rows.reverse() });
   }
   if (path === '/api/chat' && req.method === 'POST') {
@@ -608,8 +611,10 @@ async function handleApi(req, env, url, deps = {}) {
     const last = await db.prepare(`SELECT t FROM chat WHERE uid = ? ORDER BY id DESC LIMIT 1`).bind(user.id).first();
     if (last && now - last.t < 1500) return json({ error: 'Doucement : un message par seconde.' }, 429);
     const pl = await db.prepare(`SELECT name FROM players WHERE uid = ?`).bind(user.id).first();
-    await db.prepare(`INSERT INTO chat (uid, name, ch, txt, t) VALUES (?, ?, 'monde', ?, ?)`).bind(user.id, (pl && pl.name) || 'Joueur', txt, now).run();
-    await db.prepare(`DELETE FROM chat WHERE id < (SELECT MAX(id) - 500 FROM chat)`).run();
+    let ch = 'monde';
+    if (b.ch === 'fac') { const fc = await facChief(); if (!fc) return json({ error: 'Rejoins d’abord une faction.' }, 400); ch = 'fac:' + fc; }
+    await db.prepare(`INSERT INTO chat (uid, name, ch, txt, t) VALUES (?, ?, ?, ?, ?)`).bind(user.id, (pl && pl.name) || 'Joueur', ch, txt, now).run();
+    await db.prepare(`DELETE FROM chat WHERE id < (SELECT MAX(id) - 2000 FROM chat)`).run();
     return json({ ok: true });
   }
 
