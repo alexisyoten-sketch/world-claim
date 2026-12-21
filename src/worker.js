@@ -51,6 +51,8 @@ async function ensureSchema(db) {
     db.prepare(`CREATE TABLE IF NOT EXISTS cvotes (cid INTEGER, uid TEXT, yes INTEGER, PRIMARY KEY (cid, uid))`),
   ]);
   try { await db.prepare(`ALTER TABLE players ADD COLUMN fill INTEGER DEFAULT 0`).run(); } catch (e) {}
+  try { await db.prepare(`ALTER TABLE players ADD COLUMN eco TEXT`).run(); } catch (e) {}
+  try { await db.prepare(`ALTER TABLE zones ADD COLUMN bld TEXT`).run(); } catch (e) {}
   const ep = await db.prepare(`SELECT v FROM world_meta WHERE k = 'epoch'`).first();
   if (!ep || ep.v < WORLD_EPOCH) {
     await db.batch([
@@ -468,9 +470,9 @@ async function handleApi(req, env, url, deps = {}) {
     const mysk = ((await db.prepare(`SELECT id, z, nuke, by FROM strikes WHERE target = ? AND applied = 0 ORDER BY id LIMIT 20`).bind(user.id).all()).results || []).map(s => ({ ...s, nuke: !!s.nuke }));
     const pend = isMod ? (((await db.prepare(`SELECT COUNT(*) n FROM media WHERE status = 'pending'`).first()) || {}).n || 0) : 0;
     if (since === v) return json({ v, same: true, me: user.id, role, pend, ally, mv, bt, sk, mysk });
-    const zs = (await db.prepare(`SELECT z, uid, g FROM zones`).all()).results || [];
+    const zs = (await db.prepare(`SELECT z, uid, g, bld FROM zones`).all()).results || [];
     const ps = (await db.prepare(`SELECT uid, name, fac, color, lvl, home, img, flag, seen, fill FROM players`).all()).results || [];
-    return json({ v, me: user.id, role, pend, ally, mv, bt, sk, mysk, zones: zs.map(r => [r.z, r.uid, r.g]), players: ps });
+    return json({ v, me: user.id, role, pend, ally, mv, bt, sk, mysk, zones: zs.map(r => r.uid === user.id && r.bld && r.bld !== '{}' ? [r.z, r.uid, r.g, r.bld] : [r.z, r.uid, r.g]), players: ps });
   }
 
   if (path === '/api/world/sync' && req.method === 'POST') {
@@ -487,6 +489,7 @@ async function handleApi(req, env, url, deps = {}) {
     if (fo) { if (fo.name) { if (nv.name === fo.name) fo.okn = 1; nv.name = fo.name; } else fo.okn = 1; if (fo.fac) { if (!nv.fac || nv.fac === fo.fac) fo.okf = 1; if (nv.fac) nv.fac = fo.fac; } else fo.okf = 1; if (fo.okn && fo.okf) await db.prepare(`DELETE FROM forced WHERE uid = ?`).bind(user.id).run(); }
     if (!cur || cur.name !== nv.name || cur.fac !== nv.fac || cur.color !== nv.color || cur.home !== nv.home) changed = true;
     const fill = p.fill ? 1 : 0;
+    if (p.eco && typeof p.eco === 'object') { const e = {}; for (const k of ['money', 'gold', 'wheat', 'iron', 'oil', 'sol', 'gar', 'tank', 'bateau', 'avion', 'missile', 'nuke', 'spy', 'bank']) e[k] = Math.round(+p.eco[k] || 0); await db.prepare(`UPDATE players SET eco = ? WHERE uid = ?`).bind(JSON.stringify(e), user.id).run(); }
     if (cur && (cur.fill | 0) !== fill) changed = true;
     await db.prepare(`UPDATE players SET name = ?, fac = ?, color = ?, lvl = ?, home = ?, fill = ? WHERE uid = ?`).bind(nv.name || 'Joueur-' + String(user.id).slice(-4), nv.fac, nv.color, nv.lvl, nv.home, fill, user.id).run();
     if (Array.isArray(b.mv)) {
@@ -501,21 +504,23 @@ async function handleApi(req, env, url, deps = {}) {
       else await db.prepare(`DELETE FROM sbattles WHERE uid = ?`).bind(user.id).run();
     }
     const claims = Array.isArray(b.claims) ? b.claims.slice(0, 200) : [];
-    const conflicts = [];
+    const conflicts = [], loot = {};
     for (const c of claims) {
       const z = c.z | 0; const g = Math.max(0, Math.min(1e7, c.g | 0));
-      const row = await db.prepare(`SELECT uid FROM zones WHERE z = ?`).bind(z).first();
+      const row = await db.prepare(`SELECT uid, bld FROM zones WHERE z = ?`).bind(z).first();
       if (row && row.uid !== user.id && c.how === 'settle') { conflicts.push(z); continue; }
+      if (row && row.uid !== user.id && row.bld) { try { const L = JSON.parse(row.bld); if (L && Object.keys(L).length) loot[z] = L; } catch (e) {} }
       await db.prepare(`INSERT INTO zones (z, uid, g, t) VALUES (?, ?, ?, ?) ON CONFLICT(z) DO UPDATE SET uid = excluded.uid, g = excluded.g, t = excluded.t`).bind(z, user.id, g, now).run();
       changed = true;
     }
     const rel = Array.isArray(b.release) ? b.release.slice(0, 200) : [];
     for (const z of rel) { const r = await db.prepare(`DELETE FROM zones WHERE z = ? AND uid = ?`).bind(z | 0, user.id).run(); changed = true; }
     const gar = b.gar && typeof b.gar === 'object' ? b.gar : {};
-    const stmts = Object.entries(gar).slice(0, 500).map(([z, g]) => db.prepare(`UPDATE zones SET g = ? WHERE z = ? AND uid = ?`).bind(Math.max(0, Math.min(1e7, g | 0)), z | 0, user.id));
+    let stmts = Object.entries(gar).slice(0, 500).map(([z, g]) => db.prepare(`UPDATE zones SET g = ? WHERE z = ? AND uid = ?`).bind(Math.max(0, Math.min(1e7, g | 0)), z | 0, user.id));
+    if (b.bl && typeof b.bl === 'object') for (const [z, L] of Object.entries(b.bl).slice(0, 500)) { if (loot[z]) continue; const clean = {}; if (L && typeof L === 'object') for (const [k, v] of Object.entries(L)) if (/^[a-z]{2,10}$/.test(k)) clean[k] = Math.max(0, Math.min(20, v | 0)); stmts.push(db.prepare(`UPDATE zones SET bld = ? WHERE z = ? AND uid = ?`).bind(JSON.stringify(clean), z | 0, user.id)); }
     if (stmts.length) await db.batch(stmts);
     if (changed) await bump();
-    return json({ ok: true, conflicts, v: await ver(), forced: fo ? { name: fo.name, fac: fo.fac } : null });
+    return json({ ok: true, conflicts, v: await ver(), forced: fo ? { name: fo.name, fac: fo.fac } : null, loot });
   }
 
   if (path === '/api/world/strike' && req.method === 'POST') {
@@ -577,12 +582,12 @@ async function handleApi(req, env, url, deps = {}) {
         zones: await one(`SELECT COUNT(*) n FROM zones`),
         msgs24: await one(`SELECT COUNT(*) n FROM chat WHERE t > ?`, now - day),
       };
-      const recent = (await db.prepare(`SELECT u.id uid, u.name gname, p.name, u.email, u.created, u.banned, u.ban_reason, p.seen, p.lvl, p.fac, (SELECT COUNT(*) FROM zones z WHERE z.uid = u.id) zones, (SELECT COUNT(DISTINCT b.user_id) FROM user_ips a JOIN user_ips b ON a.ip = b.ip WHERE a.user_id = u.id AND b.user_id != u.id) shared, (SELECT COUNT(*) FROM chat c WHERE c.uid = u.id) msgs FROM users u LEFT JOIN players p ON p.uid = u.id ORDER BY COALESCE(p.seen, u.created) DESC LIMIT 300`).all()).results || [];
+      const recent = (await db.prepare(`SELECT u.id uid, u.name gname, p.name, p.eco, u.email, u.created, u.banned, u.ban_reason, p.seen, p.lvl, p.fac, (SELECT COUNT(*) FROM zones z WHERE z.uid = u.id) zones, (SELECT COUNT(DISTINCT b.user_id) FROM user_ips a JOIN user_ips b ON a.ip = b.ip WHERE a.user_id = u.id AND b.user_id != u.id) shared, (SELECT COUNT(*) FROM chat c WHERE c.uid = u.id) msgs FROM users u LEFT JOIN players p ON p.uid = u.id ORDER BY COALESCE(p.seen, u.created) DESC LIMIT 300`).all()).results || [];
       const mods = isAdmin ? ((await db.prepare(`SELECT email, added FROM mods ORDER BY added`).all()).results || []) : null;
       const lastChat = (await db.prepare(`SELECT id, uid, name, txt, t FROM chat ORDER BY id DESC LIMIT 30`).all()).results || [];
       const autolog = (await db.prepare(`SELECT m.id, m.kind, m.txt, m.t, p.name FROM modlog m LEFT JOIN players p ON p.uid = m.uid ORDER BY m.id DESC LIMIT 30`).all()).results || [];
       const lastArts = (await db.prepare(`SELECT a.id, a.title, a.body, a.t, a.img IS NOT NULL hasimg, p.name FROM articles a LEFT JOIN players p ON p.uid = a.uid ORDER BY a.id DESC LIMIT 25`).all()).results || [];
-      return json({ role: isAdmin ? 'admin' : 'mod', pending: pend, stats, recent: recent.map(r => ({ ...r, email: isAdmin ? r.email : undefined, gname: isAdmin ? r.gname : undefined, admin: ADMIN_EMAILS.includes(String(r.email || '').toLowerCase()) })), mods, chat: lastChat, arts: lastArts, autolog });
+      return json({ role: isAdmin ? 'admin' : 'mod', pending: pend, stats, recent: recent.map(r => ({ ...r, eco: isAdmin && r.eco ? JSON.parse(r.eco) : null, email: isAdmin ? r.email : undefined, gname: isAdmin ? r.gname : undefined, admin: ADMIN_EMAILS.includes(String(r.email || '').toLowerCase()) })), mods, chat: lastChat, arts: lastArts, autolog });
     }
     if (path === '/api/mod/decide' && req.method === 'POST') {
       const b = await req.json().catch(() => ({}));
