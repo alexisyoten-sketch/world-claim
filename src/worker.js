@@ -48,6 +48,7 @@ async function ensureSchema(db) {
     db.prepare(`CREATE TABLE IF NOT EXISTS forced (uid TEXT PRIMARY KEY, name TEXT, fac TEXT)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS strikes (id INTEGER PRIMARY KEY AUTOINCREMENT, z INTEGER, nuke INTEGER, by TEXT, target TEXT, t INTEGER, applied INTEGER DEFAULT 0)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS modlog (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, kind TEXT, txt TEXT, t INTEGER)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, t INTEGER, kind TEXT, uid TEXT, other TEXT, z INTEGER, info TEXT)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS cvotes (cid INTEGER, uid TEXT, yes INTEGER, PRIMARY KEY (cid, uid))`),
   ]);
   try { await db.prepare(`ALTER TABLE players ADD COLUMN fill INTEGER DEFAULT 0`).run(); } catch (e) {}
@@ -160,6 +161,7 @@ async function advanceBattles(db, now) {
         const row = await db.prepare(`SELECT uid FROM zones WHERE z = ?`).bind(x.z).first();
         if (!row || row.uid === x.d0 || (!x.d0)) {
           await db.prepare(`INSERT INTO zones (z, uid, g, t) VALUES (?, ?, ?, ?) ON CONFLICT(z) DO UPDATE SET uid = excluded.uid, g = excluded.g, t = excluded.t`).bind(x.z, r.uid, Math.max(1, Math.round(x.sa)), now).run();
+          try { await db.prepare(`INSERT INTO events (t, kind, uid, other, z) VALUES (?, 'capture', ?, ?, ?)`).bind(now, r.uid, x.d0 || null, x.z).run(); } catch (e) {}
         }
       } else if (x.d0) {
         await db.prepare(`UPDATE zones SET g = ? WHERE z = ? AND uid = ?`).bind(Math.max(1, Math.round(x.sd)), x.z, x.d0).run();
@@ -487,6 +489,7 @@ async function handleApi(req, env, url, deps = {}) {
     const fo2 = await db.prepare(`SELECT name, fac FROM forced WHERE uid = ?`).bind(user.id).first();
     if (fo2 && !fo) { fo = fo2; }
     if (fo) { if (fo.name) { if (nv.name === fo.name) fo.okn = 1; nv.name = fo.name; } else fo.okn = 1; if (fo.fac) { if (!nv.fac || nv.fac === fo.fac) fo.okf = 1; if (nv.fac) nv.fac = fo.fac; } else fo.okf = 1; if (fo.okn && fo.okf) await db.prepare(`DELETE FROM forced WHERE uid = ?`).bind(user.id).run(); }
+    if (cur && nv.fac && cur.fac !== nv.fac) { try { await db.prepare(`INSERT INTO events (t, kind, uid, info) VALUES (?, ?, ?, ?)`).bind(now, cur.fac ? 'facrename' : 'faction', user.id, nv.fac).run(); } catch (e) {} }
     if (!cur || cur.name !== nv.name || cur.fac !== nv.fac || cur.color !== nv.color || cur.home !== nv.home) changed = true;
     const fill = p.fill ? 1 : 0;
     if (p.eco && typeof p.eco === 'object') { const e = {}; for (const k of ['money', 'gold', 'wheat', 'iron', 'oil', 'sol', 'gar', 'tank', 'bateau', 'avion', 'missile', 'nuke', 'spy', 'bank']) e[k] = Math.round(+p.eco[k] || 0); await db.prepare(`UPDATE players SET eco = ? WHERE uid = ?`).bind(JSON.stringify(e), user.id).run(); }
@@ -509,6 +512,7 @@ async function handleApi(req, env, url, deps = {}) {
       const z = c.z | 0; const g = Math.max(0, Math.min(1e7, c.g | 0));
       const row = await db.prepare(`SELECT uid, bld FROM zones WHERE z = ?`).bind(z).first();
       if (row && row.uid !== user.id && c.how === 'settle') { conflicts.push(z); continue; }
+      try { await db.prepare(`INSERT INTO events (t, kind, uid, other, z, info) VALUES (?, ?, ?, ?, ?, ?)`).bind(now, row ? 'capture' : (c.how === 'settle' ? 'settle' : 'claim'), user.id, row ? row.uid : null, z, nv.fac || null).run(); } catch (e) {}
       if (row && row.uid !== user.id && row.bld) { try { const L = JSON.parse(row.bld); if (L && Object.keys(L).length) loot[z] = L; } catch (e) {} }
       await db.prepare(`INSERT INTO zones (z, uid, g, t) VALUES (?, ?, ?, ?) ON CONFLICT(z) DO UPDATE SET uid = excluded.uid, g = excluded.g, t = excluded.t`).bind(z, user.id, g, now).run();
       changed = true;
@@ -604,6 +608,18 @@ async function handleApi(req, env, url, deps = {}) {
       return json({ ok: true });
     }
 
+    if (path === '/api/mod/history' && req.method === 'GET') {
+      if (!isAdmin) return json({ error: 'Réservé à l’administrateur.' }, 403);
+      const zones = (await db.prepare(`SELECT z, uid, g, t FROM zones ORDER BY t`).all()).results || [];
+      const players = (await db.prepare(`SELECT p.uid, p.name, p.fac, p.color, p.home, p.lvl, p.joined, p.seen, u.created FROM players p LEFT JOIN users u ON u.id = p.uid`).all()).results || [];
+      const events = (await db.prepare(`SELECT * FROM events ORDER BY id`).all()).results || [];
+      const arts = (await db.prepare(`SELECT a.title, a.t, p.name FROM articles a LEFT JOIN players p ON p.uid = a.uid ORDER BY a.id`).all()).results || [];
+      const al = (await db.prepare(`SELECT * FROM alliances`).all()).results || [];
+      const sk = (await db.prepare(`SELECT z, nuke, by, target, t FROM strikes ORDER BY id`).all()).results || [];
+      const chat = (await db.prepare(`SELECT name, txt, t FROM chat ORDER BY id`).all()).results || [];
+      const members = (await db.prepare(`SELECT * FROM members`).all()).results || [];
+      return json({ now, zones, players, events, arts, alliances: al, strikes: sk, chat, members });
+    }
     if (path === '/api/mod/rename' && req.method === 'POST') {
       const b = await req.json().catch(() => ({}));
       const uid = String(b.uid || '');
