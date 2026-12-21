@@ -511,7 +511,7 @@ async function handleApi(req, env, url, deps = {}) {
     }
   }
 
-  if (path.startsWith('/api/world') || path.startsWith('/api/chat') || path.startsWith('/api/market') || path.startsWith('/api/dm') || path.startsWith('/api/media') || path.startsWith('/api/mod')) {
+  if (path.startsWith('/api/world') || path.startsWith('/api/chat') || path.startsWith('/api/spy') || path.startsWith('/api/market') || path.startsWith('/api/dm') || path.startsWith('/api/media') || path.startsWith('/api/mod')) {
     if (user.banned) return json({ user: publicUser(user) }, 403);
     await db.prepare(`INSERT INTO players (uid, name, seen, joined) VALUES (?, ?, ?, ?) ON CONFLICT(uid) DO UPDATE SET seen = excluded.seen`).bind(user.id, 'Joueur-' + String(user.id).slice(-4), now, now).run();
   }
@@ -681,6 +681,13 @@ async function handleApi(req, env, url, deps = {}) {
     if (!l) return json({ error: 'Offre introuvable.' }, 404);
     await db.prepare(`DELETE FROM market WHERE id = ?`).bind(l.id).run();
     return json({ ok: true, k: l.k, q: l.q });
+  }
+  if (path === '/api/spy' && req.method === 'GET') {
+    const z = Number(url.searchParams.get('z')) | 0;
+    const r = await db.prepare(`SELECT z, uid, g, bld FROM zones WHERE z = ?`).bind(z).first();
+    if (!r) return json({ z, uid: null, g: 0, bld: {} });
+    let bld = {}; try { bld = JSON.parse(r.bld || '{}') || {}; } catch (e) {}
+    return json({ z, uid: r.uid, g: r.g | 0, bld });
   }
   if (path === '/api/dm' && req.method === 'GET') {
     const after = Number(url.searchParams.get('after') || 0);
