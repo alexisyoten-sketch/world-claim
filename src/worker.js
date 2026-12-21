@@ -524,7 +524,7 @@ async function handleApi(req, env, url, deps = {}) {
     const ally = { ok: [], inc: [], out: [] };
     for (const r of al) { const o = r.a === user.id ? r.b : r.a; if (r.status === 'ok') ally.ok.push(o); else if (r.b === user.id) ally.inc.push(o); else ally.out.push(o); }
     const mvr = (await db.prepare(`SELECT uid, data FROM moves WHERE until > ? AND uid != ?`).bind(now, user.id).all()).results || [];
-    const mv = mvr.map(r => ({ uid: r.uid, list: JSON.parse(r.data) }));
+    const mv = mvr.map(r => ({ uid: r.uid, list: JSON.parse(r.data).filter(m => m.kind !== 'scout') }));
     await advanceBattles(db, now);
     const btr = (await db.prepare(`SELECT uid, data FROM sbattles WHERE until > ? AND uid != ?`).bind(now, user.id).all()).results || [];
     const bt = btr.map(r => ({ uid: r.uid, list: JSON.parse(r.data) }));
@@ -556,7 +556,7 @@ async function handleApi(req, env, url, deps = {}) {
     if (cur && (cur.fill | 0) !== fill) changed = true;
     await db.prepare(`UPDATE players SET name = ?, fac = ?, color = ?, lvl = ?, home = ?, fill = ? WHERE uid = ?`).bind(nv.name || 'Joueur-' + String(user.id).slice(-4), nv.fac, nv.color, nv.lvl, nv.home, fill, user.id).run();
     if (Array.isArray(b.mv)) {
-      const list = b.mv.slice(0, 100).map(m => ({ id: m.id | 0, from: m.from | 0, to: m.to | 0, mode: ['pied', 'tank', 'bateau', 'avion', 'missile'].includes(m.mode) ? m.mode : 'pied', kind: ['attack', 'move', 'scout', 'retreat', 'missile'].includes(m.kind) ? m.kind : 'move', s: Math.max(0, Math.min(1e7, m.s | 0)), tk: Math.max(0, m.tk | 0), av: Math.max(0, m.av | 0), r0: +m.r0 || now, r1: +m.r1 || now })).filter(m => m.r1 > now && m.r1 - now < 30 * 86400000);
+      const list = b.mv.filter(m => m && m.kind !== 'scout').slice(0, 100).map(m => ({ id: m.id | 0, from: m.from | 0, to: m.to | 0, mode: ['pied', 'tank', 'bateau', 'avion', 'missile'].includes(m.mode) ? m.mode : 'pied', kind: ['attack', 'move', 'scout', 'retreat', 'missile'].includes(m.kind) ? m.kind : 'move', s: Math.max(0, Math.min(1e7, m.s | 0)), tk: Math.max(0, m.tk | 0), av: Math.max(0, m.av | 0), r0: +m.r0 || now, r1: +m.r1 || now })).filter(m => m.r1 > now && m.r1 - now < 30 * 86400000);
       if (list.length) await db.prepare(`INSERT INTO moves (uid, data, until) VALUES (?, ?, ?) ON CONFLICT(uid) DO UPDATE SET data = excluded.data, until = excluded.until`).bind(user.id, JSON.stringify(list), Math.max(...list.map(m => m.r1))).run();
       else await db.prepare(`DELETE FROM moves WHERE uid = ?`).bind(user.id).run();
     }

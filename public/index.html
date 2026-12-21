@@ -1522,7 +1522,7 @@ function botHourly(){if(!MP)chefTick();if(!MP&&state.home!=null&&Math.random()<.
  for(const k of MK){state.mk[k]=clamp(state.mk[k]*(1+rnd(-.025,.025))+(1-state.mk[k])*.05,.55,2.2);state.mkTr[k]=0}state.wp=+(1*rnd(.85,1.15)).toFixed(2);mpPriceSync();pushHist();mkTick();refTick()}
 
 /* ---------- tick ---------- */
-function step(dh){state.t+=dh;
+function step(dh){state.t+=dh;if(state.mv.some(m=>m.kind==='scout'))state.mv=state.mv.filter(m=>m.kind!=='scout');
  pressStep(dh);
  if(!state.trip){const L=myLoc();if(L!=null&&state.owner[L]!=='P'&&L!==state.home)snapZone(L)}
  if(state.bank>0)state.bank*=Math.pow(1.0175,dh/24);
@@ -2843,6 +2843,7 @@ let mpSeenMv=new Set();
 function mpMoves(d){if(!d.mv)return;const now=Date.now(),sp=state.speed||1;const keep=new Set();
  for(const e of d.mv){const own='u'+e.uid;const b=bot(own);if(!b)continue;for(const x of e.list){const id='r'+e.uid+'_'+x.id;keep.add(id);if(x.from==null||!Z[x.from]||!Z[x.to])continue;
   if(x.kind==='missile'){state.msl=state.msl||[];const t0=state.t+(x.r0-now)/3600000*sp,t1=state.t+(x.r1-now)/3600000*sp;let M=state.msl.find(q=>q.id===id);if(!M){M={id,remote:1,own,from:x.from,to:x.to,nuke:!!x.s,t0,t1};state.msl.push(M);dirty=true;if(state.owner[x.to]==='P'&&!mpSeenMv.has(id))toast(`${I(x.s?'rad':'missile')} <b>Alerte !</b> ${esc(b.n)} a tiré ${x.s?'une bombe nucléaire':'un missile'} vers <b>${esc(cityOf(x.to)||Z[x.to].n)}</b> — impact dans ${dur(Math.max(0,t1-state.t))}.`,'bad',`z:${x.to}`);mpSeenMv.add(id)}else{M.t0=t0;M.t1=t1}continue}
+  if(x.kind==='scout')continue;
   const t0=state.t+(x.r0-now)/3600000*sp,t1=state.t+(x.r1-now)/3600000*sp;let m=state.mv.find(q=>q.id===id);
   if(!m){m={id,remote:1,own,from:x.from,to:x.to,mode:x.mode,kind:x.kind,s:x.s,a:x.s,tk:x.tk,bt:0,av:x.av,t0,t1};state.mv.push(m);dirty=true;
    if(!mpSeenMv.has(id)&&x.kind==='attack'&&state.owner[x.to]==='P')toast(`${I('swords')} <b>${esc(b.n)}</b> attaque <b>${esc(cityOf(x.to)||Z[x.to].n)}</b> avec une armée dont tu ne connais pas la taille — arrivée dans ${dur(Math.max(0,t1-state.t))}. Renforce ta garnison !`,'bad',`z:${x.to}`);mpSeenMv.add(id)}
