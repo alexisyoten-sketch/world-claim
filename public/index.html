@@ -1541,7 +1541,7 @@ function step(dh){state.t+=dh;if(state.mv.some(m=>m.kind==='scout'))state.mv=sta
  const cap=factoryCap();if(state.prod.length&&cap>0){let budget=cap*dh;while(state.prod.length&&budget>0){const p=state.prod[0];const u=Math.min(budget,p.left);p.left-=u;budget-=u;if(p.left<=1e-9){state.prod.shift();const it=IT[p.k];if(p.k==='armes')state.res.armes+=10;else state.res[p.k]++;gainXP(8);toast(`${I(it.ic)} L’usine a terminé : <b>${it.n}</b>`,'good')}}}
  battleTick();
  const inc=income();state.wheat+=inc.wheat*dh;state.oil+=inc.oil*dh;state.money+=inc.money*dh;state.iron+=inc.iron*dh;entStep(dh);
- for(const m of state.mv.slice())if(state.t>=m.t1){state.mv.splice(state.mv.indexOf(m),1);if(!m.remote)resolve(m)}
+ for(const m of state.mv.slice())if(state.t>=m.t1+(m.remote&&m.kind==='attack'?8/3600*(state.speed||1):0)){state.mv.splice(state.mv.indexOf(m),1);if(!m.remote)resolve(m)}
  if(state.t>=(state.wwT||0)){state.wwT=state.t+rnd(5,12);worldWar(false)}
  const h=Math.floor(state.t);if(h>state.lastHour){state.lastHour=h;botHourly()}
  const d=day();if(d>state.lastDay){state.lastDay=d;botDaily()}
@@ -2843,7 +2843,7 @@ function mpAllyUpd(d){if(!d.ally)return;const A=d.ally;const nm=u=>{const p=mpPl
 async function mpAllyPost(u,uid,extra){try{const r=await fetch(u,{method:'POST',headers:authHdr(),body:JSON.stringify(Object.assign({uid},extra||{}))});const j=await r.json().catch(()=>({}));if(!r.ok){toast(j.error||'Action impossible.','bad');return null}mpV=-1;await mpSync();return j}catch(e){toast('Connexion perdue.','bad');return null}}
 let mpSeenMv=new Set();
 function mpMoves(d){if(!d.mv)return;const now=Date.now(),sp=state.speed||1;const keep=new Set();
- for(const e of d.mv){const own='u'+e.uid;const b=bot(own);if(!b)continue;for(const x of e.list){const id='r'+e.uid+'_'+x.id;if(x.r1<=now&&x.kind!=='missile')continue;keep.add(id);if(x.from==null||!Z[x.from]||!Z[x.to])continue;
+ for(const e of d.mv){const own='u'+e.uid;const b=bot(own);if(!b)continue;for(const x of e.list){const id='r'+e.uid+'_'+x.id;if(x.r1<=now-(x.kind==='attack'?8000:0)&&x.kind!=='missile')continue;keep.add(id);if(x.from==null||!Z[x.from]||!Z[x.to])continue;
   if(x.kind==='missile'){state.msl=state.msl||[];const t0=state.t+(x.r0-now)/3600000*sp,t1=state.t+(x.r1-now)/3600000*sp;let M=state.msl.find(q=>q.id===id);if(!M){M={id,remote:1,own,from:x.from,to:x.to,nuke:!!x.s,t0,t1};state.msl.push(M);dirty=true;if(state.owner[x.to]==='P'&&!mpSeenMv.has(id))toast(`${I(x.s?'rad':'missile')} <b>Alerte !</b> ${esc(b.n)} a tiré ${x.s?'une bombe nucléaire':'un missile'} vers <b>${esc(cityOf(x.to)||Z[x.to].n)}</b> — impact dans ${dur(Math.max(0,t1-state.t))}.`,'bad',`z:${x.to}`);mpSeenMv.add(id)}else{M.t0=t0;M.t1=t1}continue}
   if(x.kind==='scout')continue;
   const t0=state.t+(x.r0-now)/3600000*sp,t1=state.t+(x.r1-now)/3600000*sp;let m=state.mv.find(q=>q.id===id);

@@ -524,8 +524,8 @@ async function handleApi(req, env, url, deps = {}) {
     const al = (await db.prepare(`SELECT a, b, status FROM alliances WHERE a = ? OR b = ?`).bind(user.id, user.id).all()).results || [];
     const ally = { ok: [], inc: [], out: [] };
     for (const r of al) { const o = r.a === user.id ? r.b : r.a; if (r.status === 'ok') ally.ok.push(o); else if (r.b === user.id) ally.inc.push(o); else ally.out.push(o); }
-    const mvr = (await db.prepare(`SELECT uid, data FROM moves WHERE until > ? AND uid != ?`).bind(now, user.id).all()).results || [];
-    const mv = mvr.map(r => ({ uid: r.uid, list: JSON.parse(r.data).filter(m => m.kind !== 'scout' && (m.r1 > now || (m.kind === 'missile' && m.r1 > now - 5000))) })).filter(e => e.list.length);
+    const mvr = (await db.prepare(`SELECT uid, data FROM moves WHERE until > ? AND uid != ?`).bind(now - 8000, user.id).all()).results || [];
+    const mv = mvr.map(r => ({ uid: r.uid, list: JSON.parse(r.data).filter(m => m.kind !== 'scout' && (m.r1 > now || ((m.kind === 'missile' || m.kind === 'attack') && m.r1 > now - 8000))) })).filter(e => e.list.length);
     await advanceBattles(db, now);
     const btr = (await db.prepare(`SELECT uid, data FROM sbattles WHERE until > ? AND uid != ?`).bind(now, user.id).all()).results || [];
     const bt = btr.map(r => ({ uid: r.uid, list: JSON.parse(r.data).filter(x => x.r1 > now) })).filter(e => e.list.length);
