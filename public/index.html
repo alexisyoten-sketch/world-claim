@@ -981,7 +981,7 @@ function draw(){
  // ownership
  const flagOn=state.fac&&state.fac.fillFlag&&flagImg();
  const FO={};if(MP)for(const b of state.bots)if(b.real&&b.fill&&b.img){const im=botFlagImg(b);if(im)FO[b.id]=im}
- for(const key in state.owner){const i=+key;if(!inView(i))continue;if(flagOn&&state.owner[key]==='P')continue;if(FO[state.owner[key]])continue;const c=ownerColor(state.owner[key]);ctx.fillStyle=c;ctx.fill(paths[i])}
+ {const G={};for(const key in state.owner){const i=+key;if(!inView(i))continue;const o=state.owner[key];if(!o||(flagOn&&o==='P')||FO[o])continue;(G[o]=G[o]||new Path2D()).addPath(paths[i])}for(const o in G){ctx.fillStyle=ownerColor(o);ctx.fill(G[o])}}
  for(const o in FO){const zs=Object.keys(state.owner).filter(k=>state.owner[k]===o).map(Number);if(!zs.length)continue;const u=new Path2D();for(const i of zs)u.addPath(paths[i]);const im=FO[o];const R=ownerFlagRect(o,im);ctx.save();ctx.clip(u);ctx.fillStyle=ownerColor(o);ctx.fill(u);ctx.drawImage(im,R[0],R[1],R[2],R[3]);ctx.restore()}
  if(flagOn){const zs=myZones();if(zs.length){const u=new Path2D();for(const i of zs)u.addPath(paths[i]);const R=flagRect(flagOn);ctx.save();ctx.clip(u);ctx.globalAlpha=1;ctx.drawImage(flagOn,R[0],R[1],R[2],R[3]);ctx.restore();ctx.globalAlpha=1}}
  ctx.globalAlpha=1;
@@ -990,7 +990,7 @@ function draw(){
  if(state.citizen!=null&&state.home!=null&&inView(state.home)){ctx.setLineDash([4/k,3/k]);ctx.strokeStyle='#ff7a1a';ctx.lineWidth=2/k;ctx.stroke(paths[state.home]);ctx.setLineDash([])}
  // contamination
  for(const key in state.contam){const i=+key;if(!contaminated(i)||!inView(i))continue;const hpt=hatch();hpt.setTransform&&hpt.setTransform(new DOMMatrix().scale(1/k));ctx.fillStyle=hpt;ctx.globalAlpha=.75;ctx.fill(paths[i]);ctx.globalAlpha=1}
- for(const key in state.owner){const i=+key;if(!inView(i))continue;ctx.strokeStyle=ownerColor(state.owner[key]);ctx.lineWidth=(state.owner[key]==='P'?2.2:1.4)/k;ctx.stroke(paths[i])}
+ if(k/fitK>=12){ctx.globalAlpha=.28;for(const key in state.owner){const i=+key;if(!inView(i))continue;ctx.strokeStyle='#0d2128';ctx.lineWidth=.7/k;ctx.stroke(paths[i])}ctx.globalAlpha=1}
  {const A2=allyBorders();if(A2){ctx.lineJoin='round';ctx.lineCap='round';ctx.strokeStyle='rgba(4,30,14,.9)';ctx.lineWidth=7/k;ctx.stroke(A2);ctx.strokeStyle='#3ddc84';ctx.lineWidth=4/k;ctx.stroke(A2)}}
  if(sel!=null){ctx.strokeStyle='#1b1f17';ctx.lineWidth=4/k;ctx.stroke(paths[sel]);ctx.strokeStyle='#f0c46a';ctx.lineWidth=2/k;ctx.stroke(paths[sel])}
  if(state.trip){const t=state.trip;const a=zoneXY[t.from],b=zoneXY[t.to];const p=clamp((state.t-t.t0)/(t.t1-t.t0),0,1);const mx=(a[0]+b[0])/2,my=(a[1]+b[1])/2-Math.hypot(b[0]-a[0],b[1]-a[1])*.25;ctx.setLineDash([3/k,4/k]);ctx.strokeStyle='#f3e6d8';ctx.lineWidth=1.6/k;ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.quadraticCurveTo(mx,my,b[0],b[1]);ctx.stroke();ctx.setLineDash([]);const q=1-p,x=q*q*a[0]+2*q*p*mx+p*p*b[0],y=q*q*a[1]+2*q*p*my+p*p*b[1];{const dx=2*q*(mx-a[0])+2*p*(b[0]-mx),dy=2*q*(my-a[1])+2*p*(b[1]-my);drawUnit({mode:'avion',s:0,own:'P'},x*k+tr.x,y*k+tr.y,Math.atan2(dy,dx),'#f3e6d8',k,true)}}
@@ -1882,13 +1882,13 @@ function pressStep(dh){if(MP)return;const subs=(papers().find(p=>p.id===state.my
   const lk=n.likes-(n.lo||0);const ok=lk>=PR_L&&n.com.length>=PR_C;if(ok){if(!n.paid){n.paid=1;toast(`${I('coin')} Ton article « ${esc(n.title.slice(0,50))} » a assez de lecteurs : il commence à te rapporter de l’argent.`,'good','v:press')}const g=(lk*.3+n.com.length*2)*.25;n.earn=(n.earn||0)+g;state.money+=g}}}}
 function pressEarnBox(n){const c=(n.com||[]).length,lk=n.likes-(n.lo||0),ok=lk>=PR_L&&c>=PR_C,age=state.t-(n.t||0);return `<div class="pearn ${ok?'on':''}">${I('coin')}<div><b>${ok?`Cet article t’a rapporté ${fmt(Math.round(n.earn||0))} $`:'Pas encore rémunéré'}</b><div>${ok?(age<48?`Il rapporte environ ${fmt(Math.round(lk*.3+c*2))} $ par heure tant qu’il est récent (48 h).`:'Article de plus de 48 h : il ne rapporte plus.'):`Il faut au moins ${PR_L} j’aime (${lk} pour l’instant) et ${PR_C} commentaires (${c}). Plus il y a de j’aime et de commentaires, plus il rapporte.`}${n.lo?`<div style="margin-top:4px;opacity:.75">Seuls les j’aime des joueurs d’autres factions comptent : ${n.lo} j’aime de ta faction ne sont pas comptés.</div>`:''}</div></div></div>`}
 let MYU=null,MYUK='';
-function drawMyBadge(k,occ){const f=state.fac;const zs=myZones();if(!f||!zs.length){if(occ)drawBadges(k,occ);return}const key=zs.join(',');if(key!==MYUK){MYUK=key;MYU=new Path2D();for(const i of zs)MYU.addPath(paths[i])}
+function drawMyBadge(k,occ){if(k/fitK<4.8)return;const f=state.fac;const zs=myZones();if(!f||!zs.length){if(occ)drawBadges(k,occ);return}const key=zs.join(',');if(key!==MYUK){MYUK=key;MYU=new Path2D();for(const i of zs)MYU.addPath(paths[i])}
  let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;for(const z of zs){const b=bbox[z];x0=Math.min(x0,b[0][0]);y0=Math.min(y0,b[0][1]);x1=Math.max(x1,b[1][0]);y1=Math.max(y1,b[1][1])}
  const w=(x1-x0)*k,h=(y1-y0)*k;const far=Math.max(w,h)<150;
  if(!occ){ctx.save();ctx.setTransform(dpr*k,0,0,dpr*k,dpr*tr.x,dpr*tr.y);ctx.lineJoin='round';ctx.strokeStyle='rgba(255,255,255,.9)';ctx.lineWidth=(far?4:2.6)/k;ctx.stroke(MYU);ctx.strokeStyle=f.c||'#ff7a45';ctx.lineWidth=(far?2.2:1.4)/k;ctx.stroke(MYU);ctx.restore();return}
  drawBadges(k,occ)}
 const BDGI={};function badgeImg(u){if(!u)return null;let im=BDGI[u];if(!im){im=BDGI[u]=new Image();im.onload=()=>{dirty=true};im.src=u}return im.complete&&im.naturalWidth?im:null}
-function drawBadges(k,occ){if(k/fitK>=14)return;const G={};for(const key in state.owner){const o=state.owner[key];if(!o)continue;(G[o]=G[o]||[]).push(+key)}
+function drawBadges(k,occ){if(k/fitK>=14||k/fitK<4.8)return;const G={};for(const key in state.owner){const o=state.owner[key];if(!o)continue;(G[o]=G[o]||[]).push(+key)}
  const ids=Object.keys(G).sort((a,b)=>(a==='P'?-1:b==='P'?1:G[b].length-G[a].length));const placed=[];
  ctx.save();ctx.setTransform(dpr,0,0,dpr,0,0);ctx.globalAlpha=1;
  for(const o of ids){const f=o==='P'?state.fac:bot(o);if(!f)continue;const zs=G[o];let cx=0,cy=0,n=0;for(const z of zs){const q=zoneXY[z];if(q){cx+=q[0];cy+=q[1];n++}}if(!n)continue;cx=cx/n*k+tr.x;cy=cy/n*k+tr.y;
@@ -2072,7 +2072,7 @@ function coastPt(i){if(PORTXY[i]!==undefined)return PORTXY[i];let res=null;try{c
   if(!w)continue;const d=Math.hypot(q[0]-ref[0],q[1]-ref[1]);if(d<bd){bd=d;const L=Math.hypot(w[0],w[1])||1;res=[q[0],q[1],w[0]/L,w[1]/L]}}}catch(e){}
  return PORTXY[i]=res}
 function portXY(i){const c=coastPt(i);return c?[c[0],c[1]]:zoneXY[i]}
-function drawPorts(k){const rel=k/fitK;if(rel<1.6)return;ctx.save();ctx.setTransform(dpr,0,0,dpr,0,0);
+function drawPorts(k){const rel=k/fitK;if(rel<9)return;ctx.save();ctx.setTransform(dpr,0,0,dpr,0,0);
  for(const key in state.bld){const i=+key;const l=blv(i,'port');const q=state.cq.find(x=>x.z===i&&x.k==='port');if(!l&&!q)continue;if(!canSee(i))continue;const c=coastPt(i);if(!c)continue;
   const X=c[0]*k+tr.x,Y=c[1]*k+tr.y;if(X<-30||Y<-30||X>Wd+30||Y>Ht+30)continue;const o=state.owner[i];const col=o?ownerColor(o):'#8e9aad';
   const px=X+c[2]*10,py=Y+c[3]*10;ctx.strokeStyle='#5a4630';ctx.lineWidth=4;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(X,Y);ctx.lineTo(px+c[2]*8,py+c[3]*8);ctx.stroke();ctx.lineWidth=2;ctx.strokeStyle='#8a6d48';ctx.stroke();
