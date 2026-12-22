@@ -558,13 +558,14 @@ async function handleApi(req, env, url, deps = {}) {
     await advanceBattles(db, now);
     const btr = (await db.prepare(`SELECT uid, data FROM sbattles WHERE until > ? AND uid != ?`).bind(now, user.id).all()).results || [];
     const bt = btr.map(r => ({ uid: r.uid, list: JSON.parse(r.data).filter(x => x.r1 > now) })).filter(e => e.list.length);
+    let mybt = []; try { const mr = await db.prepare(`SELECT data FROM sbattles WHERE uid = ?`).bind(user.id).first(); if (mr) mybt = JSON.parse(mr.data).filter(x => x.srv && x.r1 > now); } catch (e) {}
     const sk = ((await db.prepare(`SELECT id, z, nuke, by, target FROM strikes WHERE t > ? ORDER BY id DESC LIMIT 30`).bind(now - 90000).all()).results || []).map(s => ({ ...s, nuke: !!s.nuke }));
     const mysk = ((await db.prepare(`SELECT id, z, nuke, by FROM strikes WHERE target = ? AND applied = 0 ORDER BY id LIMIT 20`).bind(user.id).all()).results || []).map(s => ({ ...s, nuke: !!s.nuke }));
     const pend = isMod ? (((await db.prepare(`SELECT COUNT(*) n FROM media WHERE status = 'pending'`).first()) || {}).n || 0) : 0;
-    if (since === v) return json({ v, same: true, me: user.id, role, pend, ally, mv, bt, sk, mysk });
+    if (since === v) return json({ v, same: true, me: user.id, role, pend, ally, mv, bt, mybt, sk, mysk });
     const zs = (await db.prepare(`SELECT z, uid, g, bld FROM zones`).all()).results || [];
     const ps = (await db.prepare(`SELECT uid, name, fac, color, lvl, home, img, flag, seen, fill FROM players`).all()).results || [];
-    return json({ v, me: user.id, role, pend, ally, mv, bt, sk, mysk, zones: zs.map(r => r.uid === user.id && r.bld && r.bld !== '{}' ? [r.z, r.uid, r.g, r.bld] : [r.z, r.uid, r.g]), players: ps });
+    return json({ v, me: user.id, role, pend, ally, mv, bt, mybt, sk, mysk, zones: zs.map(r => r.uid === user.id && r.bld && r.bld !== '{}' ? [r.z, r.uid, r.g, r.bld] : [r.z, r.uid, r.g]), players: ps });
   }
 
   if (path === '/api/world/sync' && req.method === 'POST') {

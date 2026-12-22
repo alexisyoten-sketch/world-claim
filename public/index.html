@@ -2886,6 +2886,9 @@ function mpMoves(d){if(!d.mv)return;const now=Date.now(),sp=state.speed||1;const
   else{m.t0=t0;m.t1=t1;m.s=x.s;m.a=x.s}}}
  const n0=state.mv.length;state.mv=state.mv.filter(m=>!m.remote||keep.has(m.id));if(state.mv.length!==n0)dirty=true;if(state.msl)state.msl=state.msl.filter(m=>!m.remote||keep.has(m.id)||state.t<m.t1+.02)}
 let mpSeenBt=new Set();
+function mpAdoptBt(d){if(!d.mybt||!d.mybt.length)return;const now=Date.now(),sp=state.speed||1;state.battles=state.battles||[];for(const x of d.mybt){if(state.battles.some(B=>!B.remote&&B.id===x.id))continue;if(!Z[x.z])continue;const d0=x.d0?(x.d0===mpMe?'P':'u'+x.d0):null;const sa=Math.max(1,x.sa|0),sd=Math.max(0,x.sd|0);
+ const B={id:x.id,z:x.z,t0:state.t-(now-x.r0)/3600000*sp,t1:state.t+(x.r1-now)/3600000*sp,a0:'P',d0,att:[{own:'P',s:sa,s0:sa,a:Math.max(0,Math.min(sa,Math.round((x.A||sa)-sa))),tk:0,bt:0,av:0}],def:[{own:d0,s:sd,s0:sd,gar:true,a:0,tk:0,bt:0,av:0}],acc:0,adopted:1};state.battles.push(B);
+ toast(`${I('swords')} Ta bataille de <b>${esc(cityOf(x.z)||Z[x.z].n)}</b> a commencé pendant ton absence : elle continue, tu peux envoyer des renforts.`,'good',`z:${x.z}`);dirty=true}}
 function mpBattles(d){if(!d.bt)return;const now=Date.now(),sp=state.speed||1;const keep=new Set();state.battles=state.battles||[];
  for(const e of d.bt){const a0='u'+e.uid;if(!bot(a0))continue;for(const x of e.list){if(!Z[x.z]||x.r1<=now)continue;const id='rb'+e.uid+'_'+x.id;keep.add(id);const d0=x.d0==null?null:x.d0===mpMe?'P':'u'+x.d0;
   const t0=state.t+(x.r0-now)/3600000*sp,t1=state.t+(x.r1-now)/3600000*sp;let B=state.battles.find(q=>q.id===id);
@@ -2893,7 +2896,7 @@ function mpBattles(d){if(!d.bt)return;const now=Date.now(),sp=state.speed||1;con
    if(!mpSeenBt.has(id)&&d0==='P'){damageZone(x.z);}if(!mpSeenBt.has(id)&&d0==='P')toast(`${I('swords')} <b>Bataille à ${esc(cityOf(x.z)||Z[x.z].n)}</b> : ${esc(ownerName(a0))} attaque ta zone ! Envoie des renforts.`,'bad',`z:${x.z}`);mpSeenBt.add(id)}
   B.t0=t0;B.t1=t1;B.rA=x.A;B.rD=x.D;B.att[0].s=x.sa;B.def[0].s=x.sd;B.d0=d0;B.def[0].own=d0}}
  const n0=state.battles.length;state.battles=state.battles.filter(B=>!B.remote||keep.has(B.id));if(state.battles.length!==n0)dirty=true;if(view==='wars'){lastHTML='';render()}}
-function mpApply(d){mpPendUpd(d);mpStrikes(d);if(!d.same&&state.member&&String(state.member).startsWith('u')){const p=(d.players||[]).find(x=>'u'+x.uid===state.member);if(!p||!p.fac){state.member=null;toast('Ta faction a été dissoute par son chef : tu peux en rejoindre une autre.','bad','v:faction')}}if(d.same){mpAllyUpd(d);mpMoves(d);mpBattles(d);return}if(d.same)return;mpV=d.v;mpMe=d.me;mpRole=d.role||'player';mpPlayers={};for(const p of d.players||[]){mpPlayers[p.uid]=p;if(p.uid!==mpMe)mpPlayerBot(p)}
+function mpApply(d){mpPendUpd(d);mpStrikes(d);if(!d.same&&state.member&&String(state.member).startsWith('u')){const p=(d.players||[]).find(x=>'u'+x.uid===state.member);if(!p||!p.fac){state.member=null;toast('Ta faction a été dissoute par son chef : tu peux en rejoindre une autre.','bad','v:faction')}}if(d.same){mpAllyUpd(d);mpMoves(d);mpBattles(d);mpAdoptBt(d);return}if(d.same)return;mpV=d.v;mpMe=d.me;mpRole=d.role||'player';mpPlayers={};for(const p of d.players||[]){mpPlayers[p.uid]=p;if(p.uid!==mpMe)mpPlayerBot(p)}
  state.bots=state.bots.filter(b=>b.real&&mpPlayers[b.id.slice(1)]);
  const srv={};for(const [z,uid,g,bl] of d.zones||[])srv[z]={uid,g,bl};mpServer=srv;
  let ch=false;
@@ -2901,7 +2904,7 @@ function mpApply(d){mpPendUpd(d);mpStrikes(d);if(!d.same&&state.member&&String(s
   if(o==='P'){if(s&&s.uid!==mpMe){const p=mpPlayers[s.uid];state.owner[z]=mpId(s.uid);state.gar[z]=s.g;ch=true;delete state.bld[z];if(state.dmg)delete state.dmg[z];state.cq=state.cq.filter(q=>q.z!==z);if(z===state.home)toast(`${I('swords')} <b>${esc(p?p.fac||p.name:'Un joueur')}</b> a pris ta ville !`,'bad');else toast(`${I('swords')} Tu as perdu <b>${esc(Z[z].n)}</b>.`,'bad')}else if(!s&&mpSrvMine.has(z)){delete state.owner[z];delete state.gar[z];ch=true;if(z===state.home)state.home=null}}
   else if(!s){delete state.owner[z];ch=true}}
  for(const k in srv){const z=+k,s=srv[k];if(s.uid===mpMe){if(state.owner[z]!=='P'){if(s.bl&&!state.bld[z]){try{const L=JSON.parse(s.bl);if(Object.keys(L).length){state.bld[z]=L;damageZone(z);toast(`${I('factory')} Tu récupères les bâtiments de <b>${esc(Z[z].n)}</b> (endommagés).`,'good',`z:${z}`)}}catch(e){}}state.owner[z]='P';if(state.gar[z]==null)state.gar[z]=s.g;ch=true}}else{const id=mpId(s.uid);if(state.owner[z]!==id){state.owner[z]=id;ch=true}state.gar[z]=s.g}}
- mpSrvMine=new Set(Object.keys(srv).filter(k=>srv[k].uid===mpMe).map(Number));mpPrevP=new Set(myZones());if(ch){dirty=true;scT=null;lastHTML='';if(view)render()}modBtn();mpAllyUpd(d);mpMoves(d);mpBattles(d);mpOwnFlag()}
+ mpSrvMine=new Set(Object.keys(srv).filter(k=>srv[k].uid===mpMe).map(Number));mpPrevP=new Set(myZones());if(ch){dirty=true;scT=null;lastHTML='';if(view)render()}modBtn();mpAllyUpd(d);mpMoves(d);mpBattles(d);mpAdoptBt(d);mpOwnFlag()}
 async function mpSync(){mpPriceSync();if(!mpOn||mpBusy||!authTok)return;mpBusy=true;try{
   const cur=new Set(myZones());const claims=[],release=[];
   for(const z of cur){const s=mpServer[z];if(!s||s.uid!==mpMe)claims.push({z,g:state.gar[z]|0,how:z===state.home&&!s?'settle':'capture'})}
