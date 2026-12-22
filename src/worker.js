@@ -148,6 +148,32 @@ function filterText(s) {
 }
 async function autoLog(db, uid, kind, txt, now) { try { await db.prepare(`INSERT INTO modlog (uid, kind, txt, t) VALUES (?, ?, ?, ?)`).bind(uid, kind, String(txt).slice(0, 300), now).run(); } catch (e) {} }
 
+async function advanceMoves(db, now) {
+  // troupes arrivées pendant que l'attaquant est hors ligne : le serveur lance la bataille
+  const STALE = 30000, BDUR = 2.5 * 3600000;
+  const rows = (await db.prepare(`SELECT m.uid, m.data, p.seen FROM moves m LEFT JOIN players p ON p.uid = m.uid WHERE m.until <= ? AND m.until > ?`).bind(now, now - 86400000).all()).results || [];
+  for (const r of rows) {
+    if (now - (r.seen || 0) < STALE) continue;
+    let list; try { list = JSON.parse(r.data); } catch (e) { continue; }
+    let changed = false; const nb = [];
+    for (const m of list) {
+      if (m.kind !== 'attack' || m.cv || m.r1 > now) continue;
+      const zr = await db.prepare(`SELECT uid, g FROM zones WHERE z = ?`).bind(m.to | 0).first();
+      m.cv = 1; changed = true;
+      if (zr && zr.uid === r.uid) continue;
+      const sd = zr ? Math.max(1, zr.g | 0) : Math.max(5, m.df | 0 || 20);
+      nb.push({ id: -1 - (Math.abs(m.id | 0) % 1000000000), z: m.to | 0, d0: zr ? zr.uid : null, sa: m.s | 0, sd, A: Math.max(1, +m.pw || m.s), D: zr ? sd * 1.5 : Math.max(5, +m.df || sd), r0: m.r1, r1: m.r1 + BDUR, at: m.r1, srv: 1 });
+    }
+    if (!changed) continue;
+    await db.prepare(`UPDATE moves SET data = ? WHERE uid = ?`).bind(JSON.stringify(list), r.uid).run();
+    if (nb.length) {
+      const ex = await db.prepare(`SELECT data FROM sbattles WHERE uid = ?`).bind(r.uid).first();
+      let L = []; try { L = ex ? JSON.parse(ex.data) : []; } catch (e) {}
+      L = L.concat(nb);
+      await db.prepare(`INSERT INTO sbattles (uid, data, until) VALUES (?, ?, ?) ON CONFLICT(uid) DO UPDATE SET data = excluded.data, until = excluded.until`).bind(r.uid, JSON.stringify(L), Math.max(...L.map(x => x.r1))).run();
+    }
+  }
+}
 async function advanceBattles(db, now) {
   const STALE = 20000, STEP = 450000; // une étape de combat = 7,5 min réelles (temps divisé par 2)
   const rows = (await db.prepare(`SELECT uid, data FROM sbattles`).all()).results || [];
@@ -528,6 +554,7 @@ async function handleApi(req, env, url, deps = {}) {
     for (const r of al) { const o = r.a === user.id ? r.b : r.a; if (r.status === 'ok') ally.ok.push(o); else if (r.b === user.id) ally.inc.push(o); else ally.out.push(o); }
     const mvr = (await db.prepare(`SELECT uid, data FROM moves WHERE until > ? AND uid != ?`).bind(now - 8000, user.id).all()).results || [];
     const mv = mvr.map(r => ({ uid: r.uid, list: JSON.parse(r.data).filter(m => m.kind !== 'scout' && (m.r1 > now || ((m.kind === 'missile' || m.kind === 'attack') && m.r1 > now - 8000))) })).filter(e => e.list.length);
+    try { await advanceMoves(db, now); } catch (e) {}
     await advanceBattles(db, now);
     const btr = (await db.prepare(`SELECT uid, data FROM sbattles WHERE until > ? AND uid != ?`).bind(now, user.id).all()).results || [];
     const bt = btr.map(r => ({ uid: r.uid, list: JSON.parse(r.data).filter(x => x.r1 > now) })).filter(e => e.list.length);
@@ -560,17 +587,21 @@ async function handleApi(req, env, url, deps = {}) {
     if (p.eco && typeof p.eco === 'object') { const e = {}; for (const k of ['money', 'gold', 'wheat', 'iron', 'oil', 'sol', 'gar', 'tank', 'bateau', 'avion', 'missile', 'nuke', 'spy', 'bank']) e[k] = Math.round(+p.eco[k] || 0); await db.prepare(`UPDATE players SET eco = ? WHERE uid = ?`).bind(JSON.stringify(e), user.id).run(); }
     if (cur && (cur.fill | 0) !== fill) changed = true;
     await db.prepare(`UPDATE players SET name = ?, fac = ?, color = ?, lvl = ?, home = ?, fill = ?, pv = MAX(COALESCE(pv, 0), ?) WHERE uid = ?`).bind(nv.name || 'Joueur-' + String(user.id).slice(-4), nv.fac, nv.color, nv.lvl, nv.home, fill, profBack ? 0 : (Number(p.pv) || 0), user.id).run();
+    let mvconv = [];
     if (Array.isArray(b.mv)) {
-      const list = b.mv.filter(m => m && m.kind !== 'scout').slice(0, 100).map(m => ({ id: m.id | 0, from: m.from | 0, to: m.to | 0, mode: ['pied', 'tank', 'bateau', 'avion', 'missile'].includes(m.mode) ? m.mode : 'pied', kind: ['attack', 'move', 'scout', 'retreat', 'missile'].includes(m.kind) ? m.kind : 'move', s: Math.max(0, Math.min(1e7, m.s | 0)), tk: Math.max(0, m.tk | 0), av: Math.max(0, m.av | 0), r0: +m.r0 || now, r1: +m.r1 || now })).filter(m => m.r1 > now && m.r1 - now < 30 * 86400000);
+      try { const old = await db.prepare(`SELECT data FROM moves WHERE uid = ?`).bind(user.id).first(); if (old) mvconv = JSON.parse(old.data).filter(m => m.cv).map(m => m.id | 0); } catch (e) {}
+      const list = b.mv.filter(m => m && !mvconv.includes(m.id | 0)).filter(m => m && m.kind !== 'scout').slice(0, 100).map(m => ({ id: m.id | 0, from: m.from | 0, to: m.to | 0, mode: ['pied', 'tank', 'bateau', 'avion', 'missile'].includes(m.mode) ? m.mode : 'pied', kind: ['attack', 'move', 'scout', 'retreat', 'missile'].includes(m.kind) ? m.kind : 'move', s: Math.max(0, Math.min(1e7, m.s | 0)), tk: Math.max(0, m.tk | 0), av: Math.max(0, m.av | 0), pw: Math.max(0, +m.pw || 0), df: Math.max(0, +m.df || 0), r0: +m.r0 || now, r1: +m.r1 || now })).filter(m => m.r1 > now && m.r1 - now < 30 * 86400000);
       if (list.length) await db.prepare(`INSERT INTO moves (uid, data, until) VALUES (?, ?, ?) ON CONFLICT(uid) DO UPDATE SET data = excluded.data, until = excluded.until`).bind(user.id, JSON.stringify(list), Math.max(...list.map(m => m.r1))).run();
       else await db.prepare(`DELETE FROM moves WHERE uid = ?`).bind(user.id).run();
     }
     if (Array.isArray(b.ack) && b.ack.length) { for (const id of b.ack.slice(0, 50)) await db.prepare(`UPDATE strikes SET applied = 1 WHERE id = ? AND target = ?`).bind(id | 0, user.id).run(); }
     let btdone = [];
     try { btdone = (await db.prepare(`SELECT id, z, win, t FROM bdone WHERE uid = ? AND t > ?`).bind(user.id, now - 6 * 3600000).all()).results || []; await db.prepare(`DELETE FROM bdone WHERE t < ?`).bind(now - 6 * 3600000).run(); } catch (e) {}
-    const doneIds = new Set(btdone.map(x => x.id));
+    const isDone = x => btdone.some(d => d.id === (x.id | 0) && d.z === (x.z | 0) && d.t >= (+x.r0 || 0) - 60000);
+    const dropped = [];
     if (Array.isArray(b.bt)) {
-      const list = b.bt.slice(0, 50).filter(x => !doneIds.has(x.id | 0)).map(x => ({ id: x.id | 0, z: x.z | 0, d0: x.d0 ? String(x.d0).slice(0, 80) : null, sa: Math.max(0, x.sa | 0), sd: Math.max(0, x.sd | 0), A: Math.max(0, +x.A || 0), D: Math.max(0, +x.D || 0), r0: +x.r0 || now, r1: +x.r1 || now, at: now })).filter(x => x.r1 > now && x.r1 - now < 7 * 86400000);
+      const list = b.bt.slice(0, 50).filter(x => { if (isDone(x)) { dropped.push(x.id | 0); return false; } return true; }).map(x => ({ id: x.id | 0, z: x.z | 0, d0: x.d0 ? String(x.d0).slice(0, 80) : null, sa: Math.max(0, x.sa | 0), sd: Math.max(0, x.sd | 0), A: Math.max(0, +x.A || 0), D: Math.max(0, +x.D || 0), r0: +x.r0 || now, r1: +x.r1 || now, at: now })).filter(x => x.r1 > now && x.r1 - now < 7 * 86400000);
+      try { const ex = await db.prepare(`SELECT data FROM sbattles WHERE uid = ?`).bind(user.id).first(); if (ex) for (const x of JSON.parse(ex.data)) if (x.srv && x.r1 > now && !list.some(y => y.id === x.id)) list.push(x); } catch (e) {}
       if (list.length) await db.prepare(`INSERT INTO sbattles (uid, data, until) VALUES (?, ?, ?) ON CONFLICT(uid) DO UPDATE SET data = excluded.data, until = excluded.until`).bind(user.id, JSON.stringify(list), Math.max(...list.map(x => x.r1))).run();
       else await db.prepare(`DELETE FROM sbattles WHERE uid = ?`).bind(user.id).run();
     }
@@ -594,7 +625,7 @@ async function handleApi(req, env, url, deps = {}) {
     if (stmts.length) await db.batch(stmts);
     if (changed) await bump();
     let helps = []; try { helps = (await db.prepare(`SELECT h.id, h.bid, h.side, h.uid, h.s, p.name FROM bhelp h LEFT JOIN players p ON p.uid = h.uid WHERE h.owner = ? AND h.applied = 0`).bind(user.id).all()).results || []; if (helps.length) await db.prepare(`UPDATE bhelp SET applied = 1 WHERE owner = ? AND applied = 0`).bind(user.id).run(); await db.prepare(`DELETE FROM bhelp WHERE t < ?`).bind(now - 86400000).run(); } catch (e) {}
-    return json({ ok: true, conflicts, profBack, helps, btdone: btdone.map(x => x.id), v: await ver(), forced: fo ? { name: fo.name, fac: fo.fac } : null, loot });
+    return json({ ok: true, conflicts, profBack, helps, btdone: dropped, mvconv, v: await ver(), forced: fo ? { name: fo.name, fac: fo.fac } : null, loot });
   }
 
   if (path === '/api/world/strike' && req.method === 'POST') {
