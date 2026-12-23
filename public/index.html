@@ -428,6 +428,7 @@ body.tuto #obj{display:none}
 .pfb svg{position:absolute;left:50%;top:-8px;width:70px;height:92px;transform:translateX(-50%);overflow:visible;clip-path:inset(0 -10px -12px -10px);filter:drop-shadow(0 5px 10px rgba(0,0,0,.45));transition:width .18s,height .18s}
 .pfb:focus-visible{outline:none}.pfb:focus-visible svg{filter:drop-shadow(0 0 0 #fff) drop-shadow(0 0 6px #fff)}
 body.pan .pfb svg,body.full .pfb svg,body.atwar .pfb svg{width:42px;height:55px}
+@media(min-width:721px){#hud .clock{margin-left:auto}}
 @media(max-width:720px){.pfb{width:44px;margin:0 2px 0 auto}.pfb svg{width:42px;height:55px}}
 .mk>.mkc{grid-column:1/-1;margin:0}.mk>.row{grid-column:1/-1}
 .who{display:inline-flex;align-items:center;gap:6px;background:none;border:0;padding:0;color:inherit;cursor:pointer;font:inherit;vertical-align:middle}.who:hover b{text-decoration:underline;color:var(--acc)}
@@ -1217,7 +1218,7 @@ let lastHud='';function hud(){const l=level(),x0=xpFor(l),x1=xpFor(l+1);
  <div class="chip c-oil" title="Pétrole">${I('oil')}<span class="num">${fmt(state.oil)}</span></div>
  <div class="chip c-iron" title="Fer">${I('iron')}<span class="num">${fmt(state.iron)}</span></div>
  <div class="chip c-gold" title="Or">${I('gold')}<span class="num">${fmt(state.gold)}</span></div>
- <div class="chip" title="Soldats disponibles">${I('helmet')}<span class="num">${fmt(state.res.s)}</span><small>soldats</small></div>`;if(hh!==lastHud){lastHud=hh;$('#res').innerHTML=hh}crest();
+ <div class="chip" title="Soldats disponibles">${I('helmet')}<span class="num">${fmt(state.res.s)}</span><small>soldats</small></div>`;if(hh!==lastHud){lastHud=hh;$('#res').innerHTML=hh;crestPos()}crest();
  const dot=(id,on)=>{const b=$('#nav-'+id);let d=b.querySelector('.dot');if(on&&!d){d=document.createElement('i');d.className='dot';b.appendChild(d)}if(!on&&d)d.remove()};
  dot('chat',unread>0);
 }
@@ -1732,7 +1733,10 @@ function crest(){const b=$('#pfb');if(!b||!state)return;const l=level(),x0=xpFor
  const k=[l,p,pr,pf.name,im.length,im.slice(-60)].join('|');if(k===crestK)return;crestK=k;const ini=esc((pf.name||'?').trim()[0]||'?').toUpperCase();
  b.title=`Mon profil · Niveau ${l} · ${p} % vers le niveau ${l+1}`;b.setAttribute('aria-label',b.title);
  b.innerHTML=`<svg viewBox="0 0 76 100" aria-hidden="true"><defs><clipPath id="crcp"><path d="${CREST}Z"/></clipPath></defs><path d="${CREST}Z" fill="#143642"/><g clip-path="url(#crcp)">${im?`<image href="${esc(im)}" x="7" y="0" width="62" height="85" preserveAspectRatio="xMidYMid slice"/>`:`<rect x="0" y="-4" width="76" height="100" fill="var(--acc)"/><text x="38" y="52" text-anchor="middle" font-family="Unbounded,Sora,sans-serif" font-weight="900" font-size="32" fill="#0a222a">${ini}</text>`}</g><g fill="none"><path d="${CREST}" stroke="#0a1a20" stroke-width="9"/><path d="${CREST}" stroke="${pr?'#ffd76a':'#c9962e'}" stroke-width="4.5"/>${p>0?`<path d="${CREST}" pathLength="100" stroke="#5fe0d0" stroke-width="4.5" stroke-dasharray="${p} 200"/>`:''}</g><circle cx="38" cy="83" r="14" fill="#0a1a20" stroke="${pr?'#ffd76a':'#c9962e'}" stroke-width="2.5"/><text x="38" y="88.2" text-anchor="middle" font-family="Sora,sans-serif" font-weight="800" font-size="${l>99?11.5:15}" fill="#ffe3a0">${l}</text></svg>`}
-function setAvatar(){crestK='';crest()}
+// au milieu de l'écran, décalé seulement si les ressources prennent trop de place
+function crestPos(){const b=$('#pfb'),c=$('#res').lastElementChild,k=$('#hud .clock');if(!b||!c||!k)return;if(innerWidth<=720){b.style.cssText='';return}const x=Math.min(Math.max(innerWidth/2,c.getBoundingClientRect().right+44),k.getBoundingClientRect().left-42);b.style.cssText=`position:absolute;margin:0;top:8px;left:${Math.round(x-35)}px`}
+addEventListener('resize',crestPos);try{document.fonts.ready.then(crestPos)}catch(e){}
+function setAvatar(){crestK='';crest();crestPos()}
 let pfImg=null;
 function profileModal(first){const pf=state.profile||{name:'',bio:'',img:null,edits:0};pfImg=pf.img;const paid=!first&&(pf.edits||0)>=1;
  $('#modal').hidden=false;$('#mbox').innerHTML=`<form class="mcont" id="pff" autocomplete="off"><h2>${first?'Crée ton profil':'Modifier mon profil'}</h2><p class="muted" style="margin:0 0 14px">${first?'C’est ce que les autres joueurs verront dans le chat, la presse et ta faction.':''}</p>
