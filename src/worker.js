@@ -651,7 +651,7 @@ async function handleApi(req, env, url, deps = {}) {
     const sup = JSON.parse(w.sup || '[]');
     if (sup.includes(user.id)) return json({ error: 'Tu soutiens déjà cette guerre.' }, 409);
     sup.push(user.id);
-    if (sup.length >= 5) await db.prepare(`UPDATE wardecl SET sup = ?, opened = ?, until = ? WHERE id = ?`).bind(JSON.stringify(sup), now, now + 86400000, w.id).run();
+    if (sup.length >= 5) await db.prepare(`UPDATE wardecl SET sup = ?, opened = ?, until = ? WHERE id = ?`).bind(JSON.stringify(sup), now, now + 54000000, w.id).run();
     else await db.prepare(`UPDATE wardecl SET sup = ? WHERE id = ?`).bind(JSON.stringify(sup), w.id).run();
     return json({ ok: true, open: sup.length >= 5 });
   }
