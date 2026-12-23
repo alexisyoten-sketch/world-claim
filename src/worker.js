@@ -29,6 +29,7 @@ async function ensureSchema(db) {
     db.prepare(`CREATE TABLE IF NOT EXISTS zones (z INTEGER PRIMARY KEY, uid TEXT NOT NULL, g INTEGER NOT NULL DEFAULT 0, t INTEGER NOT NULL)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS players (uid TEXT PRIMARY KEY, name TEXT, fac TEXT, color TEXT, lvl INTEGER, home INTEGER,
       img TEXT, flag TEXT, seen INTEGER, joined INTEGER)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS chatrep (id INTEGER, uid TEXT, t INTEGER, PRIMARY KEY (id, uid))`),
     db.prepare(`CREATE TABLE IF NOT EXISTS chatdel (id INTEGER PRIMARY KEY, t INTEGER)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS chat (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, name TEXT, ch TEXT, txt TEXT, t INTEGER)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS dms (id INTEGER PRIMARY KEY AUTOINCREMENT, a TEXT, b TEXT, txt TEXT, t INTEGER)`),
@@ -67,6 +68,12 @@ async function ensureSchema(db) {
   try { await db.prepare(`CREATE TABLE IF NOT EXISTS bdone (uid TEXT, id INTEGER, z INTEGER, win INTEGER, t INTEGER, PRIMARY KEY (uid, id))`).run(); } catch (e) {}
   try { await db.prepare(`CREATE TABLE IF NOT EXISTS taxpool (chief TEXT PRIMARY KEY, amt REAL NOT NULL DEFAULT 0)`).run(); } catch (e) {}
   try { await db.prepare(`ALTER TABLE zones ADD COLUMN bld TEXT`).run(); } catch (e) {}
+  // bouclier de 3 jours après la création d'un territoire ; à l'ajout de la colonne, les créations récentes en profitent (sauf ceux qui ont déjà attaqué)
+  try {
+    await db.prepare(`ALTER TABLE players ADD COLUMN shield INTEGER DEFAULT 0`).run();
+    await db.prepare(`UPDATE players SET shield = COALESCE((SELECT MAX(e.t) FROM events e WHERE e.uid = players.uid AND e.kind = 'settle'), 0) + ${SHIELD_MS} WHERE uid IN (SELECT uid FROM events WHERE kind = 'settle') AND uid NOT IN (SELECT by FROM wardecl) AND uid NOT IN (SELECT uid FROM events WHERE kind = 'capture' AND other IS NOT NULL AND uid IS NOT NULL)`).run();
+    await db.prepare(`INSERT INTO world_meta (k, v) VALUES ('v', 1) ON CONFLICT(k) DO UPDATE SET v = v + 1`).run();
+  } catch (e) {}
   const ep = await db.prepare(`SELECT v FROM world_meta WHERE k = 'epoch'`).first();
   if (!ep || ep.v < WORLD_EPOCH) {
     await db.batch([
@@ -150,6 +157,14 @@ function filterText(s) {
 }
 async function autoLog(db, uid, kind, txt, now) { try { await db.prepare(`INSERT INTO modlog (uid, kind, txt, t) VALUES (?, ?, ?, ?)`).bind(uid, kind, String(txt).slice(0, 300), now).run(); } catch (e) {} }
 
+const SHIELD_MS = 3 * 86400000;
+// vrai si uid est protégé par son bouclier de débutant face à « by » (une guerre déjà ouverte entre eux passe outre)
+async function shielded(db, uid, by, now) {
+  if (!uid || uid === by) return false;
+  const p = await db.prepare(`SELECT shield FROM players WHERE uid = ?`).bind(uid).first();
+  if (!p || !(p.shield > now)) return false;
+  return !(await db.prepare(`SELECT 1 FROM wardecl WHERE until > ? AND ((by = ? AND target = ?) OR (by = ? AND target = ?))`).bind(now, by, uid, uid, by).first());
+}
 async function advanceMoves(db, now) {
   // troupes arrivées pendant que l'attaquant est hors ligne : le serveur lance la bataille
   const STALE = 30000, BDUR = 2.5 * 3600000;
@@ -161,6 +176,7 @@ async function advanceMoves(db, now) {
     for (const m of list) {
       if (m.kind !== 'attack' || m.cv || m.r1 > now) continue;
       const zr = await db.prepare(`SELECT uid, g FROM zones WHERE z = ?`).bind(m.to | 0).first();
+      if (zr && await shielded(db, zr.uid, r.uid, now)) continue; // le jeu de l'attaquant fera rentrer ses troupes
       m.cv = 1; changed = true;
       if (zr && zr.uid === r.uid) continue;
       const sd = zr ? Math.max(1, zr.g | 0) : Math.max(5, m.df | 0 || 20);
@@ -200,7 +216,7 @@ async function advanceBattles(db, now) {
       try { await db.prepare(`INSERT OR REPLACE INTO bdone (uid, id, z, win, t) VALUES (?, ?, ?, ?, ?)`).bind(r.uid, x.id | 0, x.z | 0, win ? 1 : 0, now).run(); } catch (e) {}
       if (win) {
         const row = await db.prepare(`SELECT uid FROM zones WHERE z = ?`).bind(x.z).first();
-        if (!row || row.uid === x.d0 || (!x.d0)) {
+        if ((!row || row.uid === x.d0 || (!x.d0)) && !(row && await shielded(db, row.uid, r.uid, now))) {
           await db.prepare(`INSERT INTO zones (z, uid, g, t) VALUES (?, ?, ?, ?) ON CONFLICT(z) DO UPDATE SET uid = excluded.uid, g = excluded.g, t = excluded.t`).bind(x.z, r.uid, Math.max(1, Math.round(x.sa)), now).run();
           try { await db.prepare(`INSERT INTO events (t, kind, uid, other, z) VALUES (?, 'capture', ?, ?, ?)`).bind(now, r.uid, x.d0 || null, x.z).run(); } catch (e) {}
         }
@@ -583,8 +599,8 @@ async function handleApi(req, env, url, deps = {}) {
     const pend = isMod ? (((await db.prepare(`SELECT COUNT(*) n FROM media WHERE status = 'pending'`).first()) || {}).n || 0) : 0;
     if (since === v) return json({ v, same: true, me: user.id, role, pend, ally, mv, bt, mybt, sk, mysk, wd });
     const zs = (await db.prepare(`SELECT z, uid, g, bld FROM zones`).all()).results || [];
-    const ps = (await db.prepare(`SELECT uid, name, fac, color, lvl, home, img, flag, seen, fill FROM players`).all()).results || [];
-    return json({ v, me: user.id, role, pend, ally, mv, bt, mybt, sk, mysk, wd, zones: zs.map(r => r.uid === user.id && r.bld && r.bld !== '{}' ? [r.z, r.uid, r.g, r.bld] : [r.z, r.uid, r.g]), players: ps });
+    const ps = (await db.prepare(`SELECT uid, name, fac, color, lvl, home, img, flag, seen, fill, shield FROM players`).all()).results || [];
+    return json({ v, me: user.id, role, pend, ally, mv, bt, mybt, sk, mysk, wd, zones: zs.map(r => r.uid === user.id && r.bld && r.bld !== '{}' ? [r.z, r.uid, r.g, r.bld] : [r.z, r.uid, r.g]), players: ps.map(({ shield, ...p }) => shield > now ? { ...p, sh: shield - now } : p) });
   }
 
   if (path === '/api/world/sync' && req.method === 'POST') {
@@ -627,10 +643,12 @@ async function handleApi(req, env, url, deps = {}) {
     }
     const claims = Array.isArray(b.claims) ? b.claims.slice(0, 200) : [];
     const conflicts = [], loot = {};
+    const had = claims.length ? ((await db.prepare(`SELECT COUNT(*) n FROM zones WHERE uid = ?`).bind(user.id).first()) || { n: 0 }).n : 0;
     for (const c of claims) {
       const z = c.z | 0; const g = Math.max(0, Math.min(1e7, c.g | 0));
       const row = await db.prepare(`SELECT uid, bld FROM zones WHERE z = ?`).bind(z).first();
-      if (row && row.uid !== user.id && c.how === 'settle') { conflicts.push(z); continue; }
+      if (row && row.uid !== user.id && (c.how === 'settle' || await shielded(db, row.uid, user.id, now))) { conflicts.push(z); continue; }
+      if (!row && !had && c.how === 'settle') { await db.prepare(`UPDATE players SET shield = ? WHERE uid = ?`).bind(now + SHIELD_MS, user.id).run(); await db.prepare(`UPDATE wardecl SET until = ?, opened = COALESCE(opened, ?) WHERE (by = ? OR target = ?) AND (opened IS NULL OR until > ?)`).bind(now, now, user.id, user.id, now).run(); }
       if (row && row.uid !== user.id && btdone.some(x => x.z === z && !x.win && now - x.t < 600000)) { conflicts.push(z); continue; }
       try { await db.prepare(`INSERT INTO events (t, kind, uid, other, z, info) VALUES (?, ?, ?, ?, ?, ?)`).bind(now, row ? 'capture' : (c.how === 'settle' ? 'settle' : 'claim'), user.id, row ? row.uid : null, z, nv.fac || null).run(); } catch (e) {}
       if (row && row.uid !== user.id && row.bld) { try { const L = JSON.parse(row.bld); if (L && Object.keys(L).length) loot[z] = L; } catch (e) {} }
@@ -653,11 +671,13 @@ async function handleApi(req, env, url, deps = {}) {
     const tg = String(b.target || '');
     if (!tg || tg === user.id) return json({ error: 'Cible invalide.' }, 400);
     if (!(await db.prepare(`SELECT 1 FROM players WHERE uid = ?`).bind(tg).first())) return json({ error: 'Pays introuvable.' }, 404);
+    if (await shielded(db, tg, user.id, now)) return json({ error: 'Ce pays vient d’être créé : il est protégé par son bouclier.' }, 403);
     const ex = await db.prepare(`SELECT id FROM wardecl WHERE ((by = ? AND target = ?) OR (by = ? AND target = ?)) AND ((opened IS NULL AND t > ?) OR until > ?)`).bind(user.id, tg, tg, user.id, now - 172800000, now).first();
     if (ex) return json({ error: 'Une déclaration de guerre existe déjà entre vos deux pays.' }, 409);
     const n = await db.prepare(`SELECT COUNT(*) n FROM wardecl WHERE by = ? AND opened IS NULL AND t > ?`).bind(user.id, now - 172800000).first();
     if (n && n.n >= 3) return json({ error: 'Tu as déjà 3 déclarations en attente de soutiens.' }, 429);
     await db.prepare(`INSERT INTO wardecl (by, target, t, sup) VALUES (?, ?, ?, ?)`).bind(user.id, tg, now, JSON.stringify([user.id])).run();
+    { const r = await db.prepare(`UPDATE players SET shield = 0 WHERE uid = ? AND shield > ?`).bind(user.id, now).run(); if (r) await bump(); }
     return json({ ok: true });
   }
   if (path === '/api/war/support' && req.method === 'POST') {
@@ -665,6 +685,7 @@ async function handleApi(req, env, url, deps = {}) {
     const w = await db.prepare(`SELECT * FROM wardecl WHERE id = ?`).bind(b.id | 0).first();
     if (!w || w.opened || w.t < now - 172800000) return json({ error: 'Cette déclaration n’est plus active.' }, 404);
     if (w.target === user.id) return json({ error: 'Tu ne peux pas soutenir une guerre contre toi.' }, 400);
+    if (await shielded(db, w.target, w.by, now)) return json({ error: 'Ce pays est protégé par son bouclier.' }, 403);
     const sup = JSON.parse(w.sup || '[]');
     if (sup.includes(user.id)) return json({ error: 'Tu soutiens déjà cette guerre.' }, 409);
     sup.push(user.id);
@@ -677,6 +698,7 @@ async function handleApi(req, env, url, deps = {}) {
     const z = b.z | 0;
     const row = await db.prepare(`SELECT uid FROM zones WHERE z = ?`).bind(z).first();
     if (!row || row.uid === user.id) return json({ ok: true });
+    if (await shielded(db, row.uid, user.id, now)) return json({ error: 'Ce pays est protégé par son bouclier.' }, 403);
     const last = await db.prepare(`SELECT t FROM strikes WHERE by = ? ORDER BY id DESC LIMIT 1`).bind(user.id).first();
     if (last && now - last.t < 3000) return json({ error: 'Trop rapide.' }, 429);
     await db.prepare(`INSERT INTO strikes (z, nuke, by, target, t) VALUES (?, ?, ?, ?, ?)`).bind(z, b.nuke ? 1 : 0, user.id, row.uid, now).run();
@@ -705,6 +727,17 @@ async function handleApi(req, env, url, deps = {}) {
     for (const r of rows) if (r.ch && r.ch.startsWith('fac:')) r.ch = 'fac';
     let del = []; try { del = ((await db.prepare(`SELECT id FROM chatdel WHERE t > ?`).bind(now - 86400000).all()).results || []).map(r => r.id); } catch (e) {}
     return json({ msgs: rows.reverse(), del });
+  }
+  if (path === '/api/chat/report' && req.method === 'POST') {
+    const b = await req.json().catch(() => ({}));
+    const m = await db.prepare(`SELECT id, uid, ch FROM chat WHERE id = ?`).bind(b.id | 0).first();
+    const fc = await facChief();
+    if (!m || (m.ch !== 'monde' && m.ch !== 'fac:' + fc)) return json({ error: 'Ce message n’existe plus.' }, 404);
+    if (m.uid === user.id) return json({ error: 'C’est ton message.' }, 400);
+    const n = await db.prepare(`SELECT COUNT(*) n FROM chatrep WHERE uid = ? AND t > ?`).bind(user.id, now - 3600000).first();
+    if (n && n.n >= 20) return json({ error: 'Trop de signalements, réessaie plus tard.' }, 429);
+    await db.prepare(`INSERT OR IGNORE INTO chatrep (id, uid, t) VALUES (?, ?, ?)`).bind(m.id, user.id, now).run();
+    return json({ ok: true });
   }
   if (path === '/api/chat' && req.method === 'POST') {
     const b = await req.json().catch(() => ({}));
@@ -851,7 +884,8 @@ async function handleApi(req, env, url, deps = {}) {
       const lastChat = (await db.prepare(`SELECT id, uid, name, txt, t FROM chat ORDER BY id DESC LIMIT 30`).all()).results || [];
       const autolog = (await db.prepare(`SELECT m.id, m.kind, m.txt, m.t, p.name FROM modlog m LEFT JOIN players p ON p.uid = m.uid ORDER BY m.id DESC LIMIT 30`).all()).results || [];
       const lastArts = (await db.prepare(`SELECT a.id, a.title, a.body, a.t, a.img IS NOT NULL hasimg, p.name FROM articles a LEFT JOIN players p ON p.uid = a.uid ORDER BY a.id DESC LIMIT 25`).all()).results || [];
-      return json({ role: isAdmin ? 'admin' : 'mod', pending: pend, stats, recent: recent.map(r => ({ ...r, eco: isAdmin && r.eco ? JSON.parse(r.eco) : null, email: isAdmin ? r.email : undefined, gname: isAdmin ? r.gname : undefined, admin: ADMIN_EMAILS.includes(String(r.email || '').toLowerCase()) })), mods, chat: lastChat, arts: lastArts, autolog });
+      const reps = (await db.prepare(`SELECT c.id, c.uid, c.name, c.txt, c.t, COUNT(*) n FROM chatrep r JOIN chat c ON c.id = r.id GROUP BY c.id ORDER BY n DESC, c.id DESC LIMIT 60`).all()).results || [];
+      return json({ reps, role: isAdmin ? 'admin' : 'mod', pending: pend, stats, recent: recent.map(r => ({ ...r, eco: isAdmin && r.eco ? JSON.parse(r.eco) : null, email: isAdmin ? r.email : undefined, gname: isAdmin ? r.gname : undefined, admin: ADMIN_EMAILS.includes(String(r.email || '').toLowerCase()) })), mods, chat: lastChat, arts: lastArts, autolog });
     }
     if (path === '/api/mod/decide' && req.method === 'POST') {
       const b = await req.json().catch(() => ({}));
@@ -919,9 +953,15 @@ async function handleApi(req, env, url, deps = {}) {
       await bump();
       return json({ ok: true });
     }
+    if (path === '/api/mod/repok' && req.method === 'POST') {
+      const b = await req.json().catch(() => ({}));
+      await db.prepare(`DELETE FROM chatrep WHERE id = ?`).bind(b.id | 0).run();
+      return json({ ok: true });
+    }
     if (path === '/api/mod/chatdel' && req.method === 'POST') {
       const b = await req.json().catch(() => ({}));
       await db.prepare(`DELETE FROM chat WHERE id = ?`).bind(b.id | 0).run();
+      await db.prepare(`DELETE FROM chatrep WHERE id = ?`).bind(b.id | 0).run();
       try { await db.prepare(`INSERT OR REPLACE INTO chatdel (id, t) VALUES (?, ?)`).bind(b.id | 0, now).run(); await db.prepare(`DELETE FROM chatdel WHERE t < ?`).bind(now - 86400000).run(); } catch (e) {}
       return json({ ok: true });
     }
