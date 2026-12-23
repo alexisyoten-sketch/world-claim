@@ -425,9 +425,9 @@ body.tuto #obj{display:none}
 .mkc{display:block;width:100%;background:#0a222a;border:1px solid var(--line);border-radius:10px;padding:6px 8px 4px;margin:8px 0;cursor:pointer;color:inherit;text-align:left}.mkc:hover{border-color:var(--acc)}.mkcl{display:flex;align-items:center;gap:6px;font-size:12px;color:#9fb3b8;margin-top:2px}.mkcl>span{margin-left:auto;text-decoration:underline}
 .entsec{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:8px}
 .pfb{position:relative;flex:none;width:70px;height:40px;margin:0 auto;padding:0;border:0;background:none;cursor:pointer}
-.pfb svg{position:absolute;left:50%;top:-8px;width:70px;height:92px;transform:translateX(-50%);overflow:visible;clip-path:inset(0 -10px -12px -10px);filter:drop-shadow(0 5px 10px rgba(0,0,0,.45));transition:width .18s,height .18s}
+.pfb svg{position:absolute;left:50%;top:-8px;width:70px;height:92px;transform:translateX(-50%);overflow:visible;clip-path:inset(0 -10px -12px -10px);filter:drop-shadow(0 5px 10px rgba(0,0,0,.45))}
 .pfb:focus-visible{outline:none}.pfb:focus-visible svg{filter:drop-shadow(0 0 0 #fff) drop-shadow(0 0 6px #fff)}
-body.pan .pfb svg,body.full .pfb svg,body.atwar .pfb svg{width:42px;height:55px}
+@media(min-width:721px) and (max-width:1240px){body.pan:not(.full) #panel .ph{padding-left:54px}}
 @media(min-width:721px){#hud .clock{margin-left:auto}}
 @media(max-width:720px){.pfb{width:44px;margin:0 2px 0 auto}.pfb svg{width:42px;height:55px}}
 .mk>.mkc{grid-column:1/-1;margin:0}.mk>.row{grid-column:1/-1}
