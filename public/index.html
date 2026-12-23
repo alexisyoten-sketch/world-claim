@@ -1919,7 +1919,13 @@ function ringPts(i){if(RING[i])return RING[i];const f=ZF[i];if(!f||!f.geometry)r
 const FORTC=[null,{c:'#a47148'},{c:'#8b5a2b'},{c:'#6e6a63'},{c:'#5f5b55'},{c:'#4f4b46'}];
 let NBR=null,WIRE={},FR={},smoothNeed=false,frLast=0;
 function frontTarget(B){const A=sidePow(B,'att'),D=sidePow(B,'def');return clamp(A/Math.max(A+D,1e-6),.05,.95)}
+const FO={};function frontOrigin(B){const k=B.id+'|'+B.a0;if(FO[k]!==undefined)return FO[k];let best=null,bd=1e18;const c=Z[B.z];
+ for(const m of state.mv)if(m.to===B.z&&m.own===B.a0&&m.from!=null){FO[k]=m.from;return m.from}
+ for(const z in state.owner){if(state.owner[z]!==B.a0||+z===B.z)continue;const d=hav(Z[z],c);if(d<bd){bd=d;best=+z}}
+ if(best==null&&MP&&String(B.a0).startsWith('u')){const p=mpPlayers[String(B.a0).slice(1)];if(p&&p.home!=null&&p.home!==B.z)best=p.home}
+ FO[k]=best;return best}
 function frontGeo(B){const c=zoneXY[B.z];let ox=0,oy=0,w=0;for(const u of B.att){if(u.from==null||!zoneXY[u.from])continue;const p=Math.max(power(u),1);ox+=zoneXY[u.from][0]*p;oy+=zoneXY[u.from][1]*p;w+=p}
+ if(!w){const o0=frontOrigin(B);if(o0!=null&&zoneXY[o0]){ox=zoneXY[o0][0];oy=zoneXY[o0][1];w=1}}
  let dx,dy;if(w){dx=c[0]-ox/w;dy=c[1]-oy/w}else{dx=1;dy=0}let L=Math.hypot(dx,dy);if(L<1e-9){dx=1;dy=0;L=1}dx/=L;dy/=L;
  const pts=(frontLines(B)||[]).flat();let mn=1e18,mx=-1e18,pn=1e18,px=-1e18;for(const q of pts){const t=q[0]*dx+q[1]*dy,n=-q[0]*dy+q[1]*dx;if(t<mn)mn=t;if(t>mx)mx=t;if(n<pn)pn=n;if(n>px)px=n}
  return {dx,dy,mn,mx,pn,px}}
