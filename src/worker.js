@@ -277,9 +277,25 @@ async function handleApi(req, env, url, deps = {}) {
       if (!(await isChief(user.id))) return json({ error: 'Seul un chef de faction peut proposer une alliance.' }, 400);
       if (!(await isChief(other))) return json({ error: 'Ce joueur n’est pas chef d’une faction.' }, 400);
       if (row && row.status === 'ok') return json({ error: 'Vous êtes déjà alliés.' }, 400);
-      if (row && row.a === other) { await db.prepare(`UPDATE alliances SET status = 'ok', t = ? WHERE a = ? AND b = ?`).bind(now, other, user.id).run(); return json({ ok: true, accepted: true }); }
-      if (row) return json({ error: 'Proposition déjà envoyée : en attente de réponse.' }, 400);
+      if (row && row.a === other && row.status === 'pending') { await db.prepare(`UPDATE alliances SET status = 'ok', t = ? WHERE a = ? AND b = ?`).bind(now, other, user.id).run(); return json({ ok: true, accepted: true }); }
+      if (row && (row.status === 'pass' || row.status === 'ppend')) { await db.prepare(`DELETE FROM alliances WHERE (a = ? AND b = ?) OR (a = ? AND b = ?)`).bind(user.id, other, other, user.id).run(); }
+      else if (row) return json({ error: 'Proposition déjà envoyée : en attente de réponse.' }, 400);
       await db.prepare(`INSERT INTO alliances (a, b, status, t) VALUES (?, ?, 'pending', ?)`).bind(user.id, other, now).run();
+      return json({ ok: true });
+    }
+    if (path === '/api/ally/pass') {
+      if (!(await isChief(user.id))) return json({ error: 'Seul un chef de faction peut demander un passage.' }, 400);
+      if (!(await isChief(other))) return json({ error: 'Ce joueur n’est pas chef d’une faction.' }, 400);
+      if (row && (row.status === 'ok' || row.status === 'pass')) return json({ error: 'Vos troupes peuvent déjà passer.' }, 400);
+      if (row && row.status === 'ppend' && row.a === other) { await db.prepare(`UPDATE alliances SET status = 'pass', t = ? WHERE a = ? AND b = ?`).bind(now, other, user.id).run(); return json({ ok: true, accepted: true }); }
+      if (row) return json({ error: 'Demande déjà en attente.' }, 400);
+      await db.prepare(`INSERT INTO alliances (a, b, status, t) VALUES (?, ?, 'ppend', ?)`).bind(user.id, other, now).run();
+      return json({ ok: true });
+    }
+    if (path === '/api/ally/passanswer') {
+      if (!row || row.status !== 'ppend' || row.b !== user.id) return json({ error: 'Aucune demande en attente.' }, 404);
+      if (b.ok) await db.prepare(`UPDATE alliances SET status = 'pass', t = ? WHERE a = ? AND b = ?`).bind(now, other, user.id).run();
+      else await db.prepare(`DELETE FROM alliances WHERE a = ? AND b = ?`).bind(other, user.id).run();
       return json({ ok: true });
     }
     if (path === '/api/ally/answer') {
@@ -551,8 +567,8 @@ async function handleApi(req, env, url, deps = {}) {
     const since = Number(url.searchParams.get('v') || -1);
     const role = isAdmin ? 'admin' : isMod ? 'mod' : 'player';
     const al = (await db.prepare(`SELECT a, b, status FROM alliances WHERE a = ? OR b = ?`).bind(user.id, user.id).all()).results || [];
-    const ally = { ok: [], inc: [], out: [] };
-    for (const r of al) { const o = r.a === user.id ? r.b : r.a; if (r.status === 'ok') ally.ok.push(o); else if (r.b === user.id) ally.inc.push(o); else ally.out.push(o); }
+    const ally = { ok: [], inc: [], out: [], pass: [], pinc: [], pout: [] };
+    for (const r of al) { const o = r.a === user.id ? r.b : r.a; if (r.status === 'ok') ally.ok.push(o); else if (r.status === 'pass') ally.pass.push(o); else if (r.status === 'ppend') (r.b === user.id ? ally.pinc : ally.pout).push(o); else if (r.b === user.id) ally.inc.push(o); else ally.out.push(o); }
     const mvr = (await db.prepare(`SELECT uid, data FROM moves WHERE until > ? AND uid != ?`).bind(now - 8000, user.id).all()).results || [];
     const mv = mvr.map(r => ({ uid: r.uid, list: JSON.parse(r.data).filter(m => m.kind !== 'scout' && (m.r1 > now || ((m.kind === 'missile' || m.kind === 'attack') && m.r1 > now - 8000))) })).filter(e => e.list.length);
     try { await advanceMoves(db, now); } catch (e) {}
