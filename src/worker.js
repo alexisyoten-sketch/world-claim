@@ -637,6 +637,20 @@ async function handleApi(req, env, url, deps = {}) {
     const last = await db.prepare(`SELECT t FROM strikes WHERE by = ? ORDER BY id DESC LIMIT 1`).bind(user.id).first();
     if (last && now - last.t < 3000) return json({ error: 'Trop rapide.' }, 429);
     await db.prepare(`INSERT INTO strikes (z, nuke, by, target, t) VALUES (?, ?, ?, ?, ?)`).bind(z, b.nuke ? 1 : 0, user.id, row.uid, now).run();
+    try {
+      const tp = await db.prepare(`SELECT seen FROM players WHERE uid = ?`).bind(row.uid).first();
+      if (!tp || now - (tp.seen || 0) > 60000) {
+        const zr = await db.prepare(`SELECT g, bld FROM zones WHERE z = ? AND uid = ?`).bind(z, row.uid).first();
+        if (zr) {
+          let bl = {}; try { bl = JSON.parse(zr.bld || '{}') || {}; } catch (e) {}
+          let g = zr.g | 0;
+          if (b.nuke) { bl = {}; g = Math.round(g * .1); }
+          else { const ks = Object.keys(bl).filter(k => bl[k] > 0); if (ks.length) { const k = ks[Math.floor(Math.random() * ks.length)]; bl[k] = Math.max(0, bl[k] - 1); } else g = Math.round(g * .6); }
+          await db.prepare(`UPDATE zones SET g = ?, bld = ? WHERE z = ? AND uid = ?`).bind(g, JSON.stringify(bl), z, row.uid).run();
+          await bump();
+        }
+      }
+    } catch (e) {}
     await db.prepare(`DELETE FROM strikes WHERE t < ? AND applied = 1`).bind(now - 86400000).run();
     return json({ ok: true });
   }
