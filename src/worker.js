@@ -29,6 +29,7 @@ async function ensureSchema(db) {
     db.prepare(`CREATE TABLE IF NOT EXISTS zones (z INTEGER PRIMARY KEY, uid TEXT NOT NULL, g INTEGER NOT NULL DEFAULT 0, t INTEGER NOT NULL)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS players (uid TEXT PRIMARY KEY, name TEXT, fac TEXT, color TEXT, lvl INTEGER, home INTEGER,
       img TEXT, flag TEXT, seen INTEGER, joined INTEGER)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS chatdel (id INTEGER PRIMARY KEY, t INTEGER)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS chat (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, name TEXT, ch TEXT, txt TEXT, t INTEGER)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS dms (id INTEGER PRIMARY KEY AUTOINCREMENT, a TEXT, b TEXT, txt TEXT, t INTEGER)`),
     db.prepare(`CREATE INDEX IF NOT EXISTS dms_a ON dms (a, id)`),
@@ -702,7 +703,8 @@ async function handleApi(req, env, url, deps = {}) {
     const fc = await facChief();
     const rows = (await db.prepare(`SELECT id, uid, name, ch, txt, t FROM chat WHERE id > ? AND (ch = 'monde' OR ch = ?) ORDER BY id DESC LIMIT 120`).bind(after, fc ? 'fac:' + fc : 'monde').all()).results || [];
     for (const r of rows) if (r.ch && r.ch.startsWith('fac:')) r.ch = 'fac';
-    return json({ msgs: rows.reverse() });
+    let del = []; try { del = ((await db.prepare(`SELECT id FROM chatdel WHERE t > ?`).bind(now - 86400000).all()).results || []).map(r => r.id); } catch (e) {}
+    return json({ msgs: rows.reverse(), del });
   }
   if (path === '/api/chat' && req.method === 'POST') {
     const b = await req.json().catch(() => ({}));
@@ -920,6 +922,7 @@ async function handleApi(req, env, url, deps = {}) {
     if (path === '/api/mod/chatdel' && req.method === 'POST') {
       const b = await req.json().catch(() => ({}));
       await db.prepare(`DELETE FROM chat WHERE id = ?`).bind(b.id | 0).run();
+      try { await db.prepare(`INSERT OR REPLACE INTO chatdel (id, t) VALUES (?, ?)`).bind(b.id | 0, now).run(); await db.prepare(`DELETE FROM chatdel WHERE t < ?`).bind(now - 86400000).run(); } catch (e) {}
       return json({ ok: true });
     }
     if (path === '/api/mod/mods' && req.method === 'POST') {
