@@ -53,6 +53,7 @@ async function ensureSchema(db) {
     db.prepare(`CREATE TABLE IF NOT EXISTS psubs (uid TEXT, paper TEXT, PRIMARY KEY (uid, paper))`),
     db.prepare(`CREATE TABLE IF NOT EXISTS forced (uid TEXT PRIMARY KEY, name TEXT, fac TEXT)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS wardecl (id INTEGER PRIMARY KEY AUTOINCREMENT, by TEXT, target TEXT, t INTEGER, sup TEXT, opened INTEGER, until INTEGER)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS annex (z INTEGER PRIMARY KEY, uid TEXT, chief TEXT, t INTEGER)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS strikes (id INTEGER PRIMARY KEY AUTOINCREMENT, z INTEGER, nuke INTEGER, by TEXT, target TEXT, t INTEGER, applied INTEGER DEFAULT 0)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS modlog (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, kind TEXT, txt TEXT, t INTEGER)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS events (id INTEGER PRIMARY KEY AUTOINCREMENT, t INTEGER, kind TEXT, uid TEXT, other TEXT, z INTEGER, info TEXT)`),
@@ -167,6 +168,35 @@ async function shielded(db, uid, by, now) {
   const p = await db.prepare(`SELECT shield FROM players WHERE uid = ?`).bind(uid).first();
   if (!p || !(p.shield > now)) return false;
   return !(await db.prepare(`SELECT 1 FROM wardecl WHERE until > ? AND ((by = ? AND target = ?) OR (by = ? AND target = ?))`).bind(now, by, uid, uid, by).first());
+}
+// un résident accepté comme citoyen apporte son territoire au pays ; ses champs, puits, mines et usines de la ville où il vit restent à lui
+const ECO_B = ['champ', 'puits', 'usine', 'mine'];
+const bldOf = (t) => { try { return JSON.parse(t || '{}') || {}; } catch (e) { return {}; } };
+async function giveLand(db, uid, chief, now) {
+  const zs = (await db.prepare(`SELECT z, bld FROM zones WHERE uid = ?`).bind(uid).all()).results || [];
+  const home = ((await db.prepare(`SELECT home FROM players WHERE uid = ?`).bind(uid).first()) || {}).home;
+  const st = [];
+  for (const { z, bld } of zs) {
+    const L = bldOf(bld); if (z === home) for (const k of ECO_B) delete L[k];
+    L._ok = 1;
+    st.push(db.prepare(`UPDATE zones SET uid = ?, bld = ? WHERE z = ? AND uid = ?`).bind(chief, JSON.stringify(L), z, uid));
+    st.push(db.prepare(`INSERT INTO annex (z, uid, chief, t) VALUES (?, ?, ?, ?) ON CONFLICT(z) DO UPDATE SET uid = excluded.uid, chief = excluded.chief, t = excluded.t`).bind(z, uid, chief, now));
+    st.push(db.prepare(`INSERT INTO events (t, kind, uid, other, z) VALUES (?, 'annex', ?, ?, ?)`).bind(now, chief, uid, z));
+    st.push(db.prepare(`UPDATE wardecl SET until = ?, opened = COALESCE(opened, ?) WHERE z = ? AND target = ? AND by = ?`).bind(now, now, z, uid, chief));
+    st.push(db.prepare(`UPDATE wardecl SET target = ? WHERE z = ? AND target = ? AND by != ?`).bind(chief, z, uid, chief));
+  }
+  if (st.length) { st.push(db.prepare(`INSERT INTO world_meta (k, v) VALUES ('v', 1) ON CONFLICT(k) DO UPDATE SET v = v + 1`)); await db.batch(st); }
+  return zs.length;
+}
+// expulsé ou pays dissous : il récupère les régions qu'il avait apportées, si le pays les tient encore
+async function giveBack(db, uid, chief, now) {
+  const zs = (await db.prepare(`SELECT a.z, z.bld FROM annex a JOIN zones z ON z.z = a.z WHERE a.uid = ? AND a.chief = ? AND z.uid = ?`).bind(uid, chief, chief).all()).results || [];
+  const st = zs.map(({ z, bld }) => db.prepare(`UPDATE zones SET uid = ?, bld = ? WHERE z = ? AND uid = ?`).bind(uid, JSON.stringify({ ...bldOf(bld), _ok: 1 }), z, chief));
+  for (const { z } of zs) st.push(db.prepare(`INSERT INTO events (t, kind, uid, other, z) VALUES (?, 'giveback', ?, ?, ?)`).bind(now, uid, chief, z));
+  st.push(db.prepare(`DELETE FROM annex WHERE uid = ?`).bind(uid));
+  if (zs.length) st.push(db.prepare(`INSERT INTO world_meta (k, v) VALUES ('v', 1) ON CONFLICT(k) DO UPDATE SET v = v + 1`));
+  await db.batch(st);
+  return zs.length;
 }
 async function advanceMoves(db, now) {
   // troupes arrivées pendant que l'attaquant est hors ligne : le serveur lance la bataille
@@ -502,12 +532,14 @@ async function handleApi(req, env, url, deps = {}) {
       { const l = await lockedStay(); if (l) return json({ error: `Tu es citoyen depuis moins de 3 jours : tu pourras partir dans ${leftTxt(l)}, sauf si ton chef t’expulse.` }, 403); }
       await db.prepare(`DELETE FROM ministers WHERE uid = ?`).bind(user.id).run();
       await db.prepare(`UPDATE cands SET status = 'lost' WHERE uid = ? AND status = 'open'`).bind(user.id).run();
+      await db.prepare(`DELETE FROM annex WHERE uid = ?`).bind(user.id).run();
       await db.prepare(`INSERT INTO members (uid, chief, t, st, tc) VALUES (?, ?, ?, 'res', NULL) ON CONFLICT(uid) DO UPDATE SET chief = excluded.chief, t = excluded.t, st = 'res', tc = NULL`).bind(user.id, chief, now).run();
       return json({ ok: true });
     }
     if (path === '/api/fac/leave' && req.method === 'POST') {
       { const l = await lockedStay(); if (l) return json({ error: `Tu es citoyen depuis moins de 3 jours : tu pourras partir dans ${leftTxt(l)}, sauf si ton chef t’expulse.` }, 403); }
       await db.prepare(`DELETE FROM members WHERE uid = ?`).bind(user.id).run();
+      await db.prepare(`DELETE FROM annex WHERE uid = ?`).bind(user.id).run();
       await db.prepare(`DELETE FROM ministers WHERE uid = ?`).bind(user.id).run();
       await db.prepare(`UPDATE cands SET status = 'lost' WHERE uid = ? AND status = 'open'`).bind(user.id).run();
       return json({ ok: true });
@@ -540,12 +572,15 @@ async function handleApi(req, env, url, deps = {}) {
       if (path === '/api/fac/accept') {
         if (F.role !== 'chef' && !isMin) return json({ error: 'Seuls le chef et les ministres peuvent accorder la citoyenneté.' }, 403);
         if (st === 'cit') return json({ ok: true });
+        const his = new Set(((await db.prepare(`SELECT z FROM zones WHERE uid = ?`).bind(uid).all()).results || []).map(r => r.z));
+        if (his.size) for (const r of ((await db.prepare(`SELECT data FROM sbattles WHERE until > ?`).bind(now).all()).results || [])) { let L = []; try { L = JSON.parse(r.data); } catch (e) {} if (L.some(x => x.r1 > now && his.has(x.z))) return json({ error: 'Une bataille est en cours sur son territoire : attends la fin pour l’accepter.' }, 409); }
         await db.prepare(`UPDATE members SET st = 'cit', tc = ? WHERE uid = ?`).bind(now, uid).run();
-        return json({ ok: true });
+        return json({ ok: true, land: await giveLand(db, uid, F.chief, now) });
       }
       if (uid === user.id) return json({ error: 'Tu ne peux pas t’expulser toi-même.' }, 400);
       if (F.role !== 'chef' && !(isMin && st === 'res')) return json({ error: 'Seul le chef peut expulser un citoyen. Les ministres peuvent refuser un résident.' }, 403);
       await db.prepare(`DELETE FROM members WHERE uid = ?`).bind(uid).run();
+      await giveBack(db, uid, F.chief, now);
       await db.prepare(`DELETE FROM ministers WHERE uid = ?`).bind(uid).run();
       await db.prepare(`UPDATE cands SET status = 'lost' WHERE uid = ? AND status = 'open'`).bind(uid).run();
       return json({ ok: true });
@@ -626,6 +661,7 @@ async function handleApi(req, env, url, deps = {}) {
     if (cur && nv.fac && cur.fac !== nv.fac) { try { await db.prepare(`INSERT INTO events (t, kind, uid, info) VALUES (?, ?, ?, ?)`).bind(now, cur.fac ? 'facrename' : 'faction', user.id, nv.fac).run(); } catch (e) {} }
     if (!cur || cur.name !== nv.name || cur.fac !== nv.fac || cur.color !== nv.color || cur.home !== nv.home) changed = true;
     const fill = p.fill ? 1 : 0;
+    if (cur && cur.fac && !nv.fac) { for (const m of ((await db.prepare(`SELECT uid FROM members WHERE chief = ?`).bind(user.id).all()).results || [])) await giveBack(db, m.uid, user.id, now); await db.prepare(`DELETE FROM members WHERE chief = ?`).bind(user.id).run(); await db.prepare(`DELETE FROM ministers WHERE chief = ?`).bind(user.id).run(); changed = true; }
     if (p.eco && typeof p.eco === 'object') { const e = {}; for (const k of ['money', 'gold', 'wheat', 'iron', 'oil', 'sol', 'gar', 'tank', 'bateau', 'avion', 'missile', 'nuke', 'spy', 'bank']) e[k] = Math.round(+p.eco[k] || 0); await db.prepare(`UPDATE players SET eco = ? WHERE uid = ?`).bind(JSON.stringify(e), user.id).run(); }
     if (cur && (cur.fill | 0) !== fill) changed = true;
     await db.prepare(`UPDATE players SET name = ?, fac = ?, color = ?, lvl = ?, home = ?, fill = ?, pv = MAX(COALESCE(pv, 0), ?) WHERE uid = ?`).bind(nv.name || 'Joueur-' + String(user.id).slice(-4), nv.fac, nv.color, nv.lvl, nv.home, fill, profBack ? 0 : (Number(p.pv) || 0), user.id).run();
@@ -655,9 +691,10 @@ async function handleApi(req, env, url, deps = {}) {
       const row = await db.prepare(`SELECT uid, bld FROM zones WHERE z = ?`).bind(z).first();
       if (row && row.uid !== user.id && (c.how === 'settle' || await shielded(db, row.uid, user.id, now))) { conflicts.push(z); continue; }
       if (!row && !had && c.how === 'settle') { await db.prepare(`UPDATE players SET shield = ? WHERE uid = ?`).bind(now + SHIELD_MS, user.id).run(); await db.prepare(`UPDATE wardecl SET until = ?, opened = COALESCE(opened, ?) WHERE (by = ? OR target = ?) AND (opened IS NULL OR until > ?)`).bind(now, now, user.id, user.id, now).run(); }
+      if (row && row.uid !== user.id && await db.prepare(`SELECT 1 FROM annex WHERE z = ? AND ((uid = ? AND chief = ?) OR (uid = ? AND chief = ?))`).bind(z, user.id, row.uid, row.uid, user.id).first()) { conflicts.push(z); continue; } // région confiée au pays
       if (row && row.uid !== user.id && btdone.some(x => x.z === z && !x.win && now - x.t < 600000)) { conflicts.push(z); continue; }
       try { await db.prepare(`INSERT INTO events (t, kind, uid, other, z, info) VALUES (?, ?, ?, ?, ?, ?)`).bind(now, row ? 'capture' : (c.how === 'settle' ? 'settle' : 'claim'), user.id, row ? row.uid : null, z, nv.fac || null).run(); } catch (e) {}
-      if (row && row.uid !== user.id && row.bld) { try { const L = JSON.parse(row.bld); if (L && Object.keys(L).length) loot[z] = L; } catch (e) {} }
+      if (row && row.uid !== user.id && row.bld) { try { const L = JSON.parse(row.bld); if (L) delete L._ok; if (L && Object.keys(L).length) loot[z] = L; } catch (e) {} }
       await db.prepare(`INSERT INTO zones (z, uid, g, t) VALUES (?, ?, ?, ?) ON CONFLICT(z) DO UPDATE SET uid = excluded.uid, g = excluded.g, t = excluded.t`).bind(z, user.id, g, now).run();
       changed = true;
     }
