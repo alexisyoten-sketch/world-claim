@@ -53,6 +53,14 @@ async function ensureSchema(db) {
     db.prepare(`CREATE TABLE IF NOT EXISTS psubs (uid TEXT, paper TEXT, PRIMARY KEY (uid, paper))`),
     db.prepare(`CREATE TABLE IF NOT EXISTS forced (uid TEXT PRIMARY KEY, name TEXT, fac TEXT)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS wardecl (id INTEGER PRIMARY KEY AUTOINCREMENT, by TEXT, target TEXT, t INTEGER, sup TEXT, opened INTEGER, until INTEGER)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS govs (z INTEGER PRIMARY KEY, chief TEXT, uid TEXT, t INTEGER)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS gorders (id INTEGER PRIMARY KEY AUTOINCREMENT, chief TEXT, z INTEGER, k TEXT, q INTEGER, by TEXT, t0 INTEGER, t1 INTEGER, done INTEGER DEFAULT 0)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS parties (id INTEGER PRIMARY KEY AUTOINCREMENT, chief TEXT, name TEXT, color TEXT, founder TEXT, t INTEGER)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS pmembers (uid TEXT PRIMARY KEY, pid INTEGER, t INTEGER)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS vassals (v TEXT PRIMARY KEY, lord TEXT, st TEXT, by TEXT, t INTEGER)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS swaps (id INTEGER PRIMARY KEY AUTOINCREMENT, a TEXT, b TEXT, gk TEXT, gn INTEGER, wk TEXT, wn INTEGER, st TEXT, t INTEGER)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS deliv (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, k TEXT, q INTEGER, src TEXT, t INTEGER, done INTEGER DEFAULT 0)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS nations (chief TEXT PRIMARY KEY, regime TEXT, title TEXT, discord TEXT, rt INTEGER)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS annex (z INTEGER PRIMARY KEY, uid TEXT, chief TEXT, t INTEGER)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS strikes (id INTEGER PRIMARY KEY AUTOINCREMENT, z INTEGER, nuke INTEGER, by TEXT, target TEXT, t INTEGER, applied INTEGER DEFAULT 0)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS modlog (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, kind TEXT, txt TEXT, t INTEGER)`),
@@ -170,7 +178,7 @@ async function shielded(db, uid, by, now) {
   return !(await db.prepare(`SELECT 1 FROM wardecl WHERE until > ? AND ((by = ? AND target = ?) OR (by = ? AND target = ?))`).bind(now, by, uid, uid, by).first());
 }
 // un résident accepté comme citoyen apporte son territoire au pays ; ses champs, puits, mines et usines de la ville où il vit restent à lui
-const ECO_B = ['champ', 'puits', 'usine', 'mine'];
+const ECO_B = ['champ', 'puits', 'usine', 'mine', 'synth'];
 const bldOf = (t) => { try { return JSON.parse(t || '{}') || {}; } catch (e) { return {}; } };
 async function giveLand(db, uid, chief, now) {
   const zs = (await db.prepare(`SELECT z, bld FROM zones WHERE uid = ?`).bind(uid).all()).results || [];
@@ -355,6 +363,7 @@ async function handleApi(req, env, url, deps = {}) {
       return json({ ok: true });
     }
     if (path === '/api/ally/break') {
+      if (await db.prepare(`SELECT 1 FROM vassals WHERE st = 'ok' AND ((v = ? AND lord = ?) OR (v = ? AND lord = ?))`).bind(user.id, other, other, user.id).first()) return json({ error: 'Vous êtes liés par un traité de vassalité : romps-le d’abord dans Organisation.' }, 400);
       await db.prepare(`DELETE FROM alliances WHERE (a = ? AND b = ?) OR (a = ? AND b = ?)`).bind(user.id, other, other, user.id).run();
       return json({ ok: true });
     }
@@ -502,7 +511,10 @@ async function handleApi(req, env, url, deps = {}) {
       const n = ((await db.prepare(`SELECT COUNT(*) n FROM members WHERE chief = ?`).bind(chief).first()) || {}).n || 0;
       const mins = (await db.prepare(`SELECT m.post, p.name FROM ministers m LEFT JOIN players p ON p.uid = m.uid WHERE m.chief = ?`).bind(chief).all()).results || [];
       const ministers = {}; for (const m of mins) ministers[m.post] = m.name || 'Joueur';
-      return json({ fac: c.fac, chiefName: c.name, members: n + 1, ministers });
+      const nat = await db.prepare(`SELECT regime, title, discord FROM nations WHERE chief = ?`).bind(chief).first() || {};
+      const lord = await db.prepare(`SELECT p.fac FROM vassals v JOIN players p ON p.uid = v.lord WHERE v.v = ? AND v.st = 'ok'`).bind(chief).first();
+      const gz = {}; for (const g of ((await db.prepare(`SELECT g.z, p.name FROM govs g JOIN zones z ON z.z = g.z AND z.uid = g.chief JOIN members m ON m.uid = g.uid AND m.chief = g.chief LEFT JOIN players p ON p.uid = g.uid WHERE g.chief = ?`).bind(chief).all()).results || [])) gz[g.z] = g.name || 'Joueur';
+      return json({ fac: c.fac, chiefName: c.name, members: n + 1, ministers, regime: nat.regime || null, title: nat.title || null, discord: nat.discord || null, lord: lord ? lord.fac : null, govs: gz });
     }
     if (path === '/api/fac' && req.method === 'GET') {
       const F = await myFac();
@@ -555,7 +567,8 @@ async function handleApi(req, env, url, deps = {}) {
     if (path === '/api/fac/pay' && req.method === 'POST') {
       const b = await req.json().catch(() => ({}));
       const F = await myFac();
-      if (!F || F.role !== 'membre') return json({ ok: true });
+      const vs = F && F.role === 'chef' ? await db.prepare(`SELECT lord FROM vassals WHERE v = ? AND st = 'ok'`).bind(user.id).first() : null;
+      if (vs) F.chief = vs.lord; else if (!F || F.role !== 'membre') return json({ ok: true });
       const amt = Math.max(0, Math.min(1000000, Number(b.amt) || 0));
       if (amt > 0) await db.prepare(`INSERT INTO taxpool (chief, amt) VALUES (?, ?) ON CONFLICT(chief) DO UPDATE SET amt = amt + excluded.amt`).bind(F.chief, amt).run();
       return json({ ok: true });
@@ -612,7 +625,7 @@ async function handleApi(req, env, url, deps = {}) {
     }
   }
 
-  if (path.startsWith('/api/world') || path.startsWith('/api/chat') || path.startsWith('/api/battle') || path.startsWith('/api/spy') || path.startsWith('/api/market') || path.startsWith('/api/dm') || path.startsWith('/api/media') || path.startsWith('/api/mod')) {
+  if (path.startsWith('/api/world') || path.startsWith('/api/chat') || path.startsWith('/api/battle') || path.startsWith('/api/spy') || path.startsWith('/api/market') || path.startsWith('/api/nat') || path.startsWith('/api/dm') || path.startsWith('/api/media') || path.startsWith('/api/mod')) {
     if (user.banned) return json({ user: publicUser(user) }, 403);
     await db.prepare(`INSERT INTO players (uid, name, seen, joined) VALUES (?, ?, ?, ?) ON CONFLICT(uid) DO UPDATE SET seen = excluded.seen`).bind(user.id, 'Joueur-' + String(user.id).slice(-4), now, now).run();
   }
@@ -661,7 +674,7 @@ async function handleApi(req, env, url, deps = {}) {
     if (cur && nv.fac && cur.fac !== nv.fac) { try { await db.prepare(`INSERT INTO events (t, kind, uid, info) VALUES (?, ?, ?, ?)`).bind(now, cur.fac ? 'facrename' : 'faction', user.id, nv.fac).run(); } catch (e) {} }
     if (!cur || cur.name !== nv.name || cur.fac !== nv.fac || cur.color !== nv.color || cur.home !== nv.home) changed = true;
     const fill = p.fill ? 1 : 0;
-    if (cur && cur.fac && !nv.fac) { for (const m of ((await db.prepare(`SELECT uid FROM members WHERE chief = ?`).bind(user.id).all()).results || [])) await giveBack(db, m.uid, user.id, now); await db.prepare(`DELETE FROM members WHERE chief = ?`).bind(user.id).run(); await db.prepare(`DELETE FROM ministers WHERE chief = ?`).bind(user.id).run(); changed = true; }
+    if (cur && cur.fac && !nv.fac) { for (const m of ((await db.prepare(`SELECT uid FROM members WHERE chief = ?`).bind(user.id).all()).results || [])) await giveBack(db, m.uid, user.id, now); await db.prepare(`DELETE FROM members WHERE chief = ?`).bind(user.id).run(); await db.prepare(`DELETE FROM ministers WHERE chief = ?`).bind(user.id).run(); await db.batch([db.prepare(`DELETE FROM vassals WHERE v = ? OR lord = ?`).bind(user.id, user.id), db.prepare(`DELETE FROM govs WHERE chief = ?`).bind(user.id), db.prepare(`DELETE FROM pmembers WHERE pid IN (SELECT id FROM parties WHERE chief = ?)`).bind(user.id), db.prepare(`DELETE FROM parties WHERE chief = ?`).bind(user.id), db.prepare(`DELETE FROM nations WHERE chief = ?`).bind(user.id)]); changed = true; }
     if (p.eco && typeof p.eco === 'object') { const e = {}; for (const k of ['money', 'gold', 'wheat', 'iron', 'oil', 'sol', 'gar', 'tank', 'bateau', 'avion', 'missile', 'nuke', 'spy', 'bank']) e[k] = Math.round(+p.eco[k] || 0); await db.prepare(`UPDATE players SET eco = ? WHERE uid = ?`).bind(JSON.stringify(e), user.id).run(); }
     if (cur && (cur.fill | 0) !== fill) changed = true;
     await db.prepare(`UPDATE players SET name = ?, fac = ?, color = ?, lvl = ?, home = ?, fill = ?, pv = MAX(COALESCE(pv, 0), ?) WHERE uid = ?`).bind(nv.name || 'Joueur-' + String(user.id).slice(-4), nv.fac, nv.color, nv.lvl, nv.home, fill, profBack ? 0 : (Number(p.pv) || 0), user.id).run();
@@ -706,7 +719,13 @@ async function handleApi(req, env, url, deps = {}) {
     if (stmts.length) await db.batch(stmts);
     if (changed) await bump();
     let helps = []; try { helps = (await db.prepare(`SELECT h.id, h.bid, h.side, h.uid, h.s, p.name FROM bhelp h LEFT JOIN players p ON p.uid = h.uid WHERE h.owner = ? AND h.applied = 0`).bind(user.id).all()).results || []; if (helps.length) await db.prepare(`UPDATE bhelp SET applied = 1 WHERE owner = ? AND applied = 0`).bind(user.id).run(); await db.prepare(`DELETE FROM bhelp WHERE t < ?`).bind(now - 86400000).run(); } catch (e) {}
-    return json({ ok: true, conflicts, profBack, helps, btdone: dropped, mvconv, v: await ver(), forced: fo ? { name: fo.name, fac: fo.fac } : null, loot });
+    let deliv = [], works = [];
+    try {
+      deliv = (await db.prepare(`SELECT id, k, q, src FROM deliv WHERE uid = ? AND done = 0 ORDER BY id LIMIT 50`).bind(user.id).all()).results || [];
+      if (deliv.length) await db.batch(deliv.map(d => db.prepare(`UPDATE deliv SET done = 1 WHERE id = ?`).bind(d.id)));
+      if (nv.fac) { works = (await db.prepare(`SELECT o.id, o.z, o.k, o.q, p.name FROM gorders o LEFT JOIN players p ON p.uid = o.by WHERE o.chief = ? AND o.done = 0 AND o.t1 <= ? ORDER BY o.id LIMIT 50`).bind(user.id, now).all()).results || []; if (works.length) await db.batch(works.map(w => db.prepare(`UPDATE gorders SET done = 1 WHERE id = ?`).bind(w.id))); }
+    } catch (e) {}
+    return json({ ok: true, deliv, works, conflicts, profBack, helps, btdone: dropped, mvconv, v: await ver(), forced: fo ? { name: fo.name, fac: fo.fac } : null, loot });
   }
 
   if (path === '/api/war/declare' && req.method === 'POST') {
@@ -717,6 +736,7 @@ async function handleApi(req, env, url, deps = {}) {
     if (!zr) return json({ error: 'Recharge la page, puis choisis la région à attaquer.' }, 400);
     const tg = zr.uid;
     if (!tg || tg === user.id) return json({ error: 'Cible invalide.' }, 400);
+    if (await db.prepare(`SELECT 1 FROM vassals WHERE st = 'ok' AND ((v = ? AND lord = ?) OR (v = ? AND lord = ?))`).bind(user.id, tg, tg, user.id).first()) return json({ error: 'Impossible d’attaquer ton vassal ou ton suzerain : romps d’abord le lien dans Organisation.' }, 403);
     if (!(await db.prepare(`SELECT 1 FROM players WHERE uid = ?`).bind(tg).first())) return json({ error: 'Pays introuvable.' }, 404);
     if (await shielded(db, tg, user.id, now)) return json({ error: 'Ce pays vient d’être créé : il est protégé par son bouclier.' }, 403);
     const ex = await db.prepare(`SELECT id FROM wardecl WHERE ((by = ? AND target = ?) OR (by = ? AND target = ?)) AND (z = ? OR (z IS NULL AND until > ?)) AND ((opened IS NULL AND t > ?) OR until > ?)`).bind(user.id, tg, tg, user.id, z, now, now - 172800000, now).first();
@@ -767,12 +787,14 @@ async function handleApi(req, env, url, deps = {}) {
     await db.prepare(`DELETE FROM strikes WHERE t < ? AND applied = 1`).bind(now - 86400000).run();
     return json({ ok: true });
   }
+  const myParty = async () => { const fc = await facChief(); return fc ? db.prepare(`SELECT m.pid FROM pmembers m JOIN parties p ON p.id = m.pid WHERE m.uid = ? AND p.chief = ?`).bind(user.id, fc).first() : null; };
   const facChief = async () => { const p = await db.prepare(`SELECT fac FROM players WHERE uid = ?`).bind(user.id).first(); if (p && p.fac) return user.id; const m = await db.prepare(`SELECT chief FROM members WHERE uid = ?`).bind(user.id).first(); return m ? m.chief : null; };
   if (path === '/api/chat' && req.method === 'GET') {
     const after = Number(url.searchParams.get('after') || 0);
     const fc = await facChief();
-    const rows = (await db.prepare(`SELECT id, uid, name, ch, txt, t FROM chat WHERE id > ? AND (ch = 'monde' OR ch = ?) ORDER BY id DESC LIMIT 120`).bind(after, fc ? 'fac:' + fc : 'monde').all()).results || [];
-    for (const r of rows) if (r.ch && r.ch.startsWith('fac:')) r.ch = 'fac';
+    const pm = await myParty();
+    const rows = (await db.prepare(`SELECT id, uid, name, ch, txt, t FROM chat WHERE id > ? AND (ch = 'monde' OR ch = ? OR ch = ?) ORDER BY id DESC LIMIT 120`).bind(after, fc ? 'fac:' + fc : 'monde', pm ? 'par:' + pm.pid : 'monde').all()).results || [];
+    for (const r of rows) if (r.ch && r.ch.startsWith('fac:')) r.ch = 'fac'; else if (r.ch && r.ch.startsWith('par:')) r.ch = 'par';
     let del = []; try { del = ((await db.prepare(`SELECT id FROM chatdel WHERE t > ?`).bind(now - 86400000).all()).results || []).map(r => r.id); } catch (e) {}
     return json({ msgs: rows.reverse(), del });
   }
@@ -819,9 +841,147 @@ async function handleApi(req, env, url, deps = {}) {
     const pl = await db.prepare(`SELECT name FROM players WHERE uid = ?`).bind(user.id).first();
     let ch = 'monde';
     if (b.ch === 'fac') { const fc = await facChief(); if (!fc) return json({ error: 'Rejoins d’abord une faction.' }, 400); ch = 'fac:' + fc; }
+    if (b.ch === 'par') { const pm = await myParty(); if (!pm) return json({ error: 'Rejoins d’abord un parti.' }, 400); ch = 'par:' + pm.pid; }
     await db.prepare(`INSERT INTO chat (uid, name, ch, txt, t) VALUES (?, ?, ?, ?, ?)`).bind(user.id, (pl && pl.name) || 'Joueur', ch, txt, now).run();
     await db.prepare(`DELETE FROM chat WHERE id < (SELECT MAX(id) - 2000 FROM chat)`).run();
     return json({ ok: true });
+  }
+
+  // ---------- organisation du pays : régime, Discord, gouverneurs, partis, vassaux, échanges ----------
+  if (path.startsWith('/api/nat')) {
+    const b = req.method === 'POST' ? await req.json().catch(() => ({})) : {};
+    const bad = (m, c = 400) => json({ error: m }, c);
+    const one = (q, ...a) => db.prepare(q).bind(...a).first();
+    const all = async (q, ...a) => (await db.prepare(q).bind(...a).all()).results || [];
+    const run = (q, ...a) => db.prepare(q).bind(...a).run();
+    const give = (uid, k, q, src) => run(`INSERT INTO deliv (uid, k, q, src, t) VALUES (?, ?, ?, ?, ?)`, uid, k, q, src, now);
+    const me = await one(`SELECT name, fac, lvl FROM players WHERE uid = ?`, user.id) || {};
+    const mem = me.fac ? null : await one(`SELECT m.chief, m.st FROM members m JOIN players p ON p.uid = m.chief WHERE m.uid = ? AND p.fac != ''`, user.id);
+    const chief = me.fac ? user.id : mem ? mem.chief : null;
+    const isChief = !!me.fac, cit = isChief || (mem && (mem.st || 'cit') === 'cit');
+    const facOf = async (uid) => { const p = await one(`SELECT fac FROM players WHERE uid = ?`, uid); return p && p.fac ? p.fac : null; };
+    const posts = chief && !isChief ? (await all(`SELECT post FROM ministers WHERE chief = ? AND uid = ?`, chief, user.id)).map(r => r.post) : [];
+    const RES = ['argent', 'ble', 'petrole', 'fer', 'armes'], ECOK = ['champ', 'puits', 'usine', 'mine', 'synth', 'route', 'rail'], MILK = ['fort', 'port', 'aero', 'base', 'silo', 'anti'];
+    const REG = ['dem', 'rep', 'mon', 'emp', 'dic'];
+    // rend les offres sans réponse après 48 h
+    for (const x of await all(`SELECT * FROM swaps WHERE st = 'open' AND t < ? AND (a = ? OR b = ?)`, now - 172800000, user.id, user.id)) { const u = await run(`UPDATE swaps SET st = 'old' WHERE id = ? AND st = 'open'`, x.id); if (u.meta ? u.meta.changes : u.changes) await give(x.a, x.gk, x.gn, 'Échange expiré'); }
+    if (path === '/api/nat' && req.method === 'GET') {
+      const out = { me: user.id, chief, isChief, cit: !!cit, posts, swaps: (await all(`SELECT s.id, s.a, s.b, s.gk, s.gn, s.wk, s.wn, s.t, pa.name an, pb.name bn FROM swaps s LEFT JOIN players pa ON pa.uid = s.a LEFT JOIN players pb ON pb.uid = s.b WHERE s.st = 'open' AND (s.a = ? OR s.b = ?) ORDER BY s.id DESC LIMIT 40`, user.id, user.id)) };
+      if (!chief) return json(out);
+      await db.batch([
+        db.prepare(`DELETE FROM govs WHERE chief = ? AND (uid NOT IN (SELECT uid FROM members WHERE chief = ? AND COALESCE(st, 'cit') = 'cit') OR z NOT IN (SELECT z FROM zones WHERE uid = ?))`).bind(chief, chief, chief),
+        db.prepare(`DELETE FROM pmembers WHERE pid IN (SELECT id FROM parties WHERE chief = ?) AND uid != ? AND uid NOT IN (SELECT uid FROM members WHERE chief = ? AND COALESCE(st, 'cit') = 'cit')`).bind(chief, chief, chief),
+        db.prepare(`DELETE FROM parties WHERE chief = ? AND id NOT IN (SELECT pid FROM pmembers)`).bind(chief)]);
+      const n = await one(`SELECT regime, title, discord, rt FROM nations WHERE chief = ?`, chief) || {};
+      out.regime = n.regime || null; out.title = n.title || null; out.discord = n.discord || null; out.rt = n.rt || 0; out.fac = await facOf(chief);
+      out.govs = await all(`SELECT g.z, g.uid, p.name FROM govs g LEFT JOIN players p ON p.uid = g.uid WHERE g.chief = ? ORDER BY g.z`, chief);
+      out.members = await all(`SELECT m.uid, p.name FROM members m LEFT JOIN players p ON p.uid = m.uid WHERE m.chief = ? AND COALESCE(m.st, 'cit') = 'cit' ORDER BY p.name`, chief);
+      const pm = await all(`SELECT m.pid, m.uid, p.name FROM pmembers m JOIN parties q ON q.id = m.pid LEFT JOIN players p ON p.uid = m.uid WHERE q.chief = ? ORDER BY m.t`, chief);
+      out.parties = (await all(`SELECT id, name, color, founder FROM parties WHERE chief = ? ORDER BY id`, chief)).map(p => ({ ...p, mem: pm.filter(m => m.pid === p.id).map(m => ({ uid: m.uid, name: m.name || 'Joueur' })) }));
+      const my = pm.find(m => m.uid === user.id); out.party = my ? my.pid : null;
+      out.vas = await all(`SELECT v.v, v.lord, v.st, v.by, v.t, a.fac vn, l.fac ln FROM vassals v LEFT JOIN players a ON a.uid = v.v LEFT JOIN players l ON l.uid = v.lord WHERE v.v = ? OR v.lord = ? ORDER BY v.t`, chief, chief);
+      out.orders = await all(`SELECT o.z, o.k, o.t0, o.t1, p.name FROM gorders o LEFT JOIN players p ON p.uid = o.by WHERE o.chief = ? AND o.done = 0 AND o.k != 'gar' ORDER BY o.t1`, chief);
+      out.bld = {};
+      if (!isChief) { const mine = new Set(out.govs.filter(g => g.uid === user.id).map(g => g.z)), any = posts.includes('eco') || posts.includes('def'); for (const z of await all(`SELECT z, g, bld FROM zones WHERE uid = ?`, chief)) if (any || mine.has(z.z)) { const L = bldOf(z.bld); delete L._ok; out.bld[z.z] = { g: z.g, b: L }; } }
+      return json(out);
+    }
+    if (req.method !== 'POST') return bad('Introuvable', 404);
+    if (path === '/api/nat/set') {
+      if (!isChief) return bad('Seul le chef peut changer ça.', 403);
+      const n = await one(`SELECT regime, title, discord, rt FROM nations WHERE chief = ?`, user.id) || {};
+      let { regime, title, discord, rt } = n;
+      if (b.regime !== undefined && b.regime !== regime) { if (!REG.includes(b.regime)) return bad('Régime inconnu.'); if (regime && now - (rt || 0) < 3 * 86400000) return bad('Le régime ne peut changer que tous les 3 jours.'); regime = b.regime; rt = now; }
+      if (b.title !== undefined) { title = String(b.title || '').trim().slice(0, 24) || null; if (title && filterText(title).bad) return bad('Titre refusé.'); }
+      if (b.discord !== undefined) { discord = String(b.discord || '').trim(); if (discord && !/^https:\/\/(discord\.gg|discord\.com\/invite)\/[A-Za-z0-9-]{2,40}$/.test(discord)) return bad('Colle un lien d’invitation Discord, du type https://discord.gg/xxxx'); discord = discord || null; }
+      await run(`INSERT INTO nations (chief, regime, title, discord, rt) VALUES (?, ?, ?, ?, ?) ON CONFLICT(chief) DO UPDATE SET regime = excluded.regime, title = excluded.title, discord = excluded.discord, rt = excluded.rt`, user.id, regime || null, title || null, discord || null, rt || 0);
+      return json({ ok: true });
+    }
+    if (path === '/api/nat/gov') {
+      if (!isChief && !posts.includes('int')) return bad('Seuls le chef et le ministre de l’Intérieur nomment les gouverneurs.', 403);
+      const z = b.z | 0; if (!(await one(`SELECT 1 FROM zones WHERE z = ? AND uid = ?`, z, chief))) return bad('Cette région n’est pas à ton pays.');
+      if (!b.uid) { await run(`DELETE FROM govs WHERE z = ?`, z); return json({ ok: true }); }
+      if (!(await one(`SELECT 1 FROM members WHERE uid = ? AND chief = ? AND COALESCE(st, 'cit') = 'cit'`, String(b.uid), chief))) return bad('Il faut choisir un citoyen de ton pays.');
+      await run(`INSERT INTO govs (z, chief, uid, t) VALUES (?, ?, ?, ?) ON CONFLICT(z) DO UPDATE SET chief = excluded.chief, uid = excluded.uid, t = excluded.t`, z, chief, String(b.uid), now);
+      return json({ ok: true });
+    }
+    if (path === '/api/nat/build' || path === '/api/nat/gar') {
+      if (!chief || isChief || !cit) return bad('Réservé aux gouverneurs et aux ministres.', 403);
+      const z = b.z | 0, zr = await one(`SELECT g, bld FROM zones WHERE z = ? AND uid = ?`, z, chief); if (!zr) return bad('Cette région n’est plus à ton pays.');
+      const gov = !!(await one(`SELECT 1 FROM govs WHERE z = ? AND uid = ? AND chief = ?`, z, user.id, chief));
+      if (path === '/api/nat/gar') {
+        if (!gov && !posts.includes('def')) return bad('Réservé au gouverneur de la région et au ministre de la Défense.', 403);
+        const q = Math.max(1, Math.min(100000, b.q | 0));
+        await run(`INSERT INTO gorders (chief, z, k, q, by, t0, t1) VALUES (?, ?, 'gar', ?, ?, ?, ?)`, chief, z, q, user.id, now, now);
+        return json({ ok: true });
+      }
+      const k = String(b.k || ''); if (!ECOK.includes(k) && !MILK.includes(k)) return bad('Bâtiment inconnu.');
+      if (!gov && !(posts.includes('eco') && ECOK.includes(k)) && !(posts.includes('def') && MILK.includes(k))) return bad('Tu n’as pas ce pouvoir dans cette région.', 403);
+      if (await one(`SELECT 1 FROM gorders WHERE z = ? AND done = 0 AND k != 'gar'`, z)) return bad('Un chantier est déjà en cours dans cette région.');
+      if ((bldOf(zr.bld)[k] | 0) >= 10) return bad('Niveau maximum atteint.');
+      const ms = Math.max(60000, Math.min(172800000, Number(b.ms) || 3600000));
+      await run(`INSERT INTO gorders (chief, z, k, q, by, t0, t1) VALUES (?, ?, ?, 1, ?, ?, ?)`, chief, z, k, user.id, now, now + ms);
+      return json({ ok: true });
+    }
+    if (path === '/api/nat/party') {
+      if (!chief || !cit) return bad('Il faut être citoyen d’un pays.', 403);
+      if (b.a === 'leave') { await run(`DELETE FROM pmembers WHERE uid = ?`, user.id); return json({ ok: true }); }
+      let pid = b.id | 0;
+      if (b.a === 'new') {
+        const name = String(b.name || '').trim().slice(0, 32); if (name.length < 3) return bad('Donne un nom à ton parti (3 lettres minimum).'); if (filterText(name).bad) return bad('Nom refusé.');
+        if ((await all(`SELECT id FROM parties WHERE chief = ?`, chief)).length >= 8) return bad('Ton pays a déjà 8 partis.');
+        if (await one(`SELECT 1 FROM parties WHERE chief = ? AND lower(name) = lower(?)`, chief, name)) return bad('Ce parti existe déjà.');
+        await run(`INSERT INTO parties (chief, name, color, founder, t) VALUES (?, ?, ?, ?, ?)`, chief, name, /^#[0-9a-f]{6}$/i.test(b.color || '') ? b.color : '#3a86ff', user.id, now);
+        pid = (await one(`SELECT id FROM parties WHERE chief = ? AND name = ?`, chief, name)).id;
+      } else if (!(await one(`SELECT 1 FROM parties WHERE id = ? AND chief = ?`, pid, chief))) return bad('Ce parti n’existe plus.', 404);
+      await run(`INSERT INTO pmembers (uid, pid, t) VALUES (?, ?, ?) ON CONFLICT(uid) DO UPDATE SET pid = excluded.pid, t = excluded.t`, user.id, pid, now);
+      return json({ ok: true });
+    }
+    if (path === '/api/nat/vassal') {
+      if (!isChief) return bad('Seul le chef d’un pays peut faire ça.', 403);
+      const o = String(b.uid || '');
+      if (b.a === 'ask' || b.a === 'offer') { // ask : je veux devenir vassal de o · offer : je propose à o de devenir mon vassal
+        if (o === user.id || !(await facOf(o))) return bad('Choisis un pays.');
+        const v = b.a === 'ask' ? user.id : o, lord = b.a === 'ask' ? o : user.id;
+        if (await one(`SELECT 1 FROM vassals WHERE v = ? AND st = 'ok'`, v)) return bad('Ce pays est déjà vassal.');
+        if (await one(`SELECT 1 FROM vassals WHERE v = ? AND st = 'ok'`, lord)) return bad('Un pays vassal ne peut pas avoir de vassaux.');
+        if (await one(`SELECT 1 FROM vassals WHERE lord = ? AND st = 'ok'`, v)) return bad('Un pays qui a des vassaux ne peut pas devenir vassal.');
+        await run(`INSERT INTO vassals (v, lord, st, by, t) VALUES (?, ?, 'pend', ?, ?) ON CONFLICT(v) DO UPDATE SET lord = excluded.lord, st = 'pend', by = excluded.by, t = excluded.t`, v, lord, user.id, now);
+        return json({ ok: true });
+      }
+      const w = await one(`SELECT * FROM vassals WHERE (v = ? AND lord = ?) OR (v = ? AND lord = ?)`, user.id, o, o, user.id); if (!w) return bad('Aucun traité avec ce pays.', 404);
+      if (b.a === 'yes') {
+        if (w.st !== 'pend' || w.by === user.id) return bad('Aucune demande en attente.');
+        if (await one(`SELECT 1 FROM vassals WHERE st = 'ok' AND (v = ? OR lord = ?)`, w.lord, w.v)) return bad('Ce lien n’est plus possible : l’un des deux pays a déjà un autre traité.');
+        await db.batch([db.prepare(`UPDATE vassals SET st = 'ok', t = ? WHERE v = ?`).bind(now, w.v), db.prepare(`DELETE FROM alliances WHERE (a = ? AND b = ?) OR (a = ? AND b = ?)`).bind(w.v, w.lord, w.lord, w.v), db.prepare(`INSERT INTO alliances (a, b, status, t) VALUES (?, ?, 'ok', ?)`).bind(w.v, w.lord, now),
+          db.prepare(`UPDATE wardecl SET until = ?, opened = COALESCE(opened, ?) WHERE (opened IS NULL OR until > ?) AND ((by = ? AND target = ?) OR (by = ? AND target = ?))`).bind(now, now, now, w.v, w.lord, w.lord, w.v)]);
+        return json({ ok: true });
+      }
+      if (b.a === 'end') {
+        if (w.st === 'ok' && w.v === user.id && now - w.t < 3 * 86400000) return bad('Tu peux reprendre ton indépendance 3 jours après le traité.');
+        await run(`DELETE FROM vassals WHERE v = ?`, w.v); return json({ ok: true });
+      }
+      return bad('Action inconnue.');
+    }
+    if (path === '/api/nat/swap') {
+      if (b.a === 'new') {
+        const to = String(b.to || ''), gn = Math.floor(Number(b.gn) || 0), wn = Math.floor(Number(b.wn) || 0);
+        if (to === user.id || !(await one(`SELECT 1 FROM players WHERE uid = ?`, to))) return bad('Choisis un joueur.');
+        if (!RES.includes(b.gk) || gn < 1 || gn > 1e6 || (wn > 0 && (!RES.includes(b.wk) || b.wk === b.gk)) || wn < 0 || wn > 1e6) return bad('Échange invalide.');
+        const tc = (await facOf(to)) ? to : ((await one(`SELECT chief FROM members WHERE uid = ?`, to)) || {}).chief;
+        if ((me.lvl | 0) < 5 && !(chief && tc === chief)) return bad('Les échanges avec un autre pays s’ouvrent au niveau 5. Dans ton pays, c’est libre.');
+        if (!wn) { await give(to, b.gk, gn, me.name || 'Un joueur'); return json({ ok: true, sent: true }); }
+        if ((await all(`SELECT id FROM swaps WHERE a = ? AND st = 'open'`, user.id)).length >= 10) return bad('Tu as déjà 10 propositions en attente.');
+        await run(`INSERT INTO swaps (a, b, gk, gn, wk, wn, st, t) VALUES (?, ?, ?, ?, ?, ?, 'open', ?)`, user.id, to, b.gk, gn, b.wk, wn, now);
+        return json({ ok: true });
+      }
+      const x = await one(`SELECT * FROM swaps WHERE id = ? AND st = 'open'`, b.id | 0); if (!x || (x.a !== user.id && x.b !== user.id)) return bad('Cette proposition n’existe plus.', 404);
+      const ok = b.a === 'yes'; if (ok && x.b !== user.id) return bad('Tu ne peux pas accepter ta propre offre.');
+      const u = await run(`UPDATE swaps SET st = ? WHERE id = ? AND st = 'open'`, ok ? 'ok' : 'no', x.id); if (!(u.meta ? u.meta.changes : u.changes)) return bad('Cette proposition n’existe plus.', 404);
+      if (ok) { await give(x.a, x.wk, x.wn, (me.name || 'Un joueur') + ' accepte ton échange'); await give(x.b, x.gk, x.gn, 'Échange conclu'); }
+      else await give(x.a, x.gk, x.gn, x.a === user.id ? 'Offre annulée' : (me.name || 'Le joueur') + ' refuse ton échange');
+      return json({ ok: true, wk: x.wk, wn: ok ? x.wn : 0 });
+    }
+    return bad('Introuvable', 404);
   }
 
   const MKK = ['petrole', 'fer', 'armes', 'tank', 'bateau', 'avion', 'missile', 'nuke', 'decon'];
