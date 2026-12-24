@@ -68,6 +68,7 @@ async function ensureSchema(db) {
   try { await db.prepare(`CREATE TABLE IF NOT EXISTS bdone (uid TEXT, id INTEGER, z INTEGER, win INTEGER, t INTEGER, PRIMARY KEY (uid, id))`).run(); } catch (e) {}
   try { await db.prepare(`CREATE TABLE IF NOT EXISTS taxpool (chief TEXT PRIMARY KEY, amt REAL NOT NULL DEFAULT 0)`).run(); } catch (e) {}
   try { await db.prepare(`ALTER TABLE zones ADD COLUMN bld TEXT`).run(); } catch (e) {}
+  try { await db.prepare(`ALTER TABLE wardecl ADD COLUMN z INTEGER`).run(); } catch (e) {}
   // bouclier de 3 jours après la création d'un territoire ; à l'ajout de la colonne, les créations récentes en profitent (sauf ceux qui ont déjà attaqué)
   try {
     await db.prepare(`ALTER TABLE players ADD COLUMN shield INTEGER DEFAULT 0`).run();
@@ -595,7 +596,7 @@ async function handleApi(req, env, url, deps = {}) {
     let mybt = []; try { const mr = await db.prepare(`SELECT data FROM sbattles WHERE uid = ?`).bind(user.id).first(); if (mr) mybt = JSON.parse(mr.data).filter(x => x.srv && x.r1 > now); } catch (e) {}
     const sk = ((await db.prepare(`SELECT id, z, nuke, by, target FROM strikes WHERE t > ? ORDER BY id DESC LIMIT 30`).bind(now - 90000).all()).results || []).map(s => ({ ...s, nuke: !!s.nuke }));
     const mysk = ((await db.prepare(`SELECT id, z, nuke, by FROM strikes WHERE target = ? AND applied = 0 ORDER BY id LIMIT 20`).bind(user.id).all()).results || []).map(s => ({ ...s, nuke: !!s.nuke }));
-    let wd = []; try { wd = ((await db.prepare(`SELECT id, by, target, sup, opened, until FROM wardecl WHERE (opened IS NULL AND t > ?) OR until > ?`).bind(now - 172800000, now).all()).results || []).map(w => ({ id: w.id, by: w.by, target: w.target, sup: JSON.parse(w.sup || '[]'), open: !!w.opened, left: w.opened ? w.until - now : null })); } catch (e) {}
+    let wd = []; try { wd = ((await db.prepare(`SELECT id, by, target, z, sup, opened, until FROM wardecl WHERE (opened IS NULL AND t > ?) OR until > ?`).bind(now - 172800000, now).all()).results || []).map(w => ({ id: w.id, by: w.by, target: w.target, z: w.z, sup: JSON.parse(w.sup || '[]'), open: !!w.opened, left: w.opened ? w.until - now : null })); } catch (e) {}
     const pend = isMod ? (((await db.prepare(`SELECT COUNT(*) n FROM media WHERE status = 'pending'`).first()) || {}).n || 0) : 0;
     if (since === v) return json({ v, same: true, me: user.id, role, pend, ally, mv, bt, mybt, sk, mysk, wd });
     const zs = (await db.prepare(`SELECT z, uid, g, bld FROM zones`).all()).results || [];
@@ -668,15 +669,19 @@ async function handleApi(req, env, url, deps = {}) {
 
   if (path === '/api/war/declare' && req.method === 'POST') {
     const b = await req.json().catch(() => ({}));
-    const tg = String(b.target || '');
+    // une guerre vise une seule région, pas tout le pays
+    const z = Number.isInteger(b.z) ? b.z : -1;
+    const zr = await db.prepare(`SELECT uid FROM zones WHERE z = ?`).bind(z).first();
+    if (!zr) return json({ error: 'Recharge la page, puis choisis la région à attaquer.' }, 400);
+    const tg = zr.uid;
     if (!tg || tg === user.id) return json({ error: 'Cible invalide.' }, 400);
     if (!(await db.prepare(`SELECT 1 FROM players WHERE uid = ?`).bind(tg).first())) return json({ error: 'Pays introuvable.' }, 404);
     if (await shielded(db, tg, user.id, now)) return json({ error: 'Ce pays vient d’être créé : il est protégé par son bouclier.' }, 403);
-    const ex = await db.prepare(`SELECT id FROM wardecl WHERE ((by = ? AND target = ?) OR (by = ? AND target = ?)) AND ((opened IS NULL AND t > ?) OR until > ?)`).bind(user.id, tg, tg, user.id, now - 172800000, now).first();
-    if (ex) return json({ error: 'Une déclaration de guerre existe déjà entre vos deux pays.' }, 409);
+    const ex = await db.prepare(`SELECT id FROM wardecl WHERE ((by = ? AND target = ?) OR (by = ? AND target = ?)) AND (z = ? OR (z IS NULL AND until > ?)) AND ((opened IS NULL AND t > ?) OR until > ?)`).bind(user.id, tg, tg, user.id, z, now, now - 172800000, now).first();
+    if (ex) return json({ error: 'Une déclaration de guerre existe déjà pour cette région.' }, 409);
     const n = await db.prepare(`SELECT COUNT(*) n FROM wardecl WHERE by = ? AND opened IS NULL AND t > ?`).bind(user.id, now - 172800000).first();
     if (n && n.n >= 3) return json({ error: 'Tu as déjà 3 déclarations en attente de soutiens.' }, 429);
-    await db.prepare(`INSERT INTO wardecl (by, target, t, sup) VALUES (?, ?, ?, ?)`).bind(user.id, tg, now, JSON.stringify([user.id])).run();
+    await db.prepare(`INSERT INTO wardecl (by, target, t, sup, z) VALUES (?, ?, ?, ?, ?)`).bind(user.id, tg, now, JSON.stringify([user.id]), z).run();
     { const r = await db.prepare(`UPDATE players SET shield = 0 WHERE uid = ? AND shield > ?`).bind(user.id, now).run(); if (r) await bump(); }
     return json({ ok: true });
   }
@@ -685,6 +690,7 @@ async function handleApi(req, env, url, deps = {}) {
     const w = await db.prepare(`SELECT * FROM wardecl WHERE id = ?`).bind(b.id | 0).first();
     if (!w || w.opened || w.t < now - 172800000) return json({ error: 'Cette déclaration n’est plus active.' }, 404);
     if (w.target === user.id) return json({ error: 'Tu ne peux pas soutenir une guerre contre toi.' }, 400);
+    if (w.z != null) { const zo = await db.prepare(`SELECT uid FROM zones WHERE z = ?`).bind(w.z).first(); if (!zo || zo.uid !== w.target) return json({ error: 'Cette région a changé de propriétaire.' }, 409); }
     if (await shielded(db, w.target, w.by, now)) return json({ error: 'Ce pays est protégé par son bouclier.' }, 403);
     const sup = JSON.parse(w.sup || '[]');
     if (sup.includes(user.id)) return json({ error: 'Tu soutiens déjà cette guerre.' }, 409);
