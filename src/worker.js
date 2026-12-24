@@ -29,6 +29,7 @@ async function ensureSchema(db) {
     db.prepare(`CREATE TABLE IF NOT EXISTS zones (z INTEGER PRIMARY KEY, uid TEXT NOT NULL, g INTEGER NOT NULL DEFAULT 0, t INTEGER NOT NULL)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS players (uid TEXT PRIMARY KEY, name TEXT, fac TEXT, color TEXT, lvl INTEGER, home INTEGER,
       img TEXT, flag TEXT, seen INTEGER, joined INTEGER)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS noel (uid TEXT, k TEXT, r TEXT, t INTEGER, PRIMARY KEY (uid, k))`),
     db.prepare(`CREATE TABLE IF NOT EXISTS chatrep (id INTEGER, uid TEXT, t INTEGER, PRIMARY KEY (id, uid))`),
     db.prepare(`CREATE TABLE IF NOT EXISTS chatdel (id INTEGER PRIMARY KEY, t INTEGER)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS chat (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, name TEXT, ch TEXT, txt TEXT, t INTEGER)`),
@@ -733,6 +734,28 @@ async function handleApi(req, env, url, deps = {}) {
     for (const r of rows) if (r.ch && r.ch.startsWith('fac:')) r.ch = 'fac';
     let del = []; try { del = ((await db.prepare(`SELECT id FROM chatdel WHERE t > ?`).bind(now - 86400000).all()).results || []).map(r => r.id); } catch (e) {}
     return json({ msgs: rows.reverse(), del });
+  }
+  // Noël 2026 : un gros cadeau le 24, un le 25, et ceux que le traîneau lâche sur la carte (heure de Paris)
+  if (path === '/api/noel') {
+    const D24 = Date.parse('2026-12-23T23:00:00Z'), D25 = Date.parse('2026-12-24T23:00:00Z'), END = Date.parse('2026-12-25T23:00:00Z'), GAP = 8 * 60000, MAX = 20;
+    const rows = (await db.prepare(`SELECT k, r, t FROM noel WHERE uid = ? ORDER BY t`).bind(user.id).all()).results || [];
+    const minis = rows.filter(x => x.k[0] === 'm'), last = minis.length ? minis[minis.length - 1].t : 0;
+    const view = (rs) => ({ got: rs.map(x => ({ k: x.k, r: JSON.parse(x.r) })), max: MAX });
+    if (req.method !== 'POST') return json({ ...view(rows), next: Math.max(0, last + GAP - now) });
+    const b = await req.json().catch(() => ({}));
+    if (now < D24 || now >= END) return json({ error: 'L’événement de Noël est terminé.' }, 400);
+    let k = null, rw = null;
+    if (b.k === 'j24') { k = 'j24'; rw = { money: 3000, wheat: 500, iron: 60, s: 15, gold: 10 }; }
+    else if (b.k === 'j25') { if (now < D25) return json({ error: 'Ce cadeau s’ouvre le 25 décembre.' }, 400); k = 'j25'; rw = { money: 6000, wheat: 800, iron: 100, s: 30, gold: 20, tank: 1 }; }
+    else if (b.k === 'm') {
+      if (minis.length >= MAX) return json({ error: 'Tu as déjà attrapé tous les cadeaux du traîneau.' }, 400);
+      if (now < last + GAP - 5000) return json({ error: 'Le traîneau n’est pas encore repassé.' }, 429);
+      k = 'm' + (minis.length + 1); const T = [{ money: 300 }, { wheat: 120 }, { iron: 25 }, { s: 4 }, { gold: 2 }, { armes: 8 }]; rw = T[Math.floor(Math.random() * T.length)];
+    } else return json({ error: 'Cadeau inconnu.' }, 400);
+    if (rows.some(x => x.k === k)) return json({ error: 'Tu as déjà ouvert ce cadeau.' }, 409);
+    // la clé (joueur, cadeau) est unique : deux clics en même temps ne donnent qu'un cadeau
+    try { await db.prepare(`INSERT INTO noel (uid, k, r, t) VALUES (?, ?, ?, ?)`).bind(user.id, k, JSON.stringify(rw), now).run(); } catch (e) { return json({ error: 'Tu as déjà ouvert ce cadeau.' }, 409); }
+    return json({ ok: true, k, r: rw });
   }
   if (path === '/api/chat/report' && req.method === 'POST') {
     const b = await req.json().catch(() => ({}));
