@@ -160,6 +160,7 @@ function filterText(s) {
 async function autoLog(db, uid, kind, txt, now) { try { await db.prepare(`INSERT INTO modlog (uid, kind, txt, t) VALUES (?, ?, ?, ?)`).bind(uid, kind, String(txt).slice(0, 300), now).run(); } catch (e) {} }
 
 const SHIELD_MS = 3 * 86400000;
+const WAR_SUP = 3; // soutiens nécessaires pour ouvrir une guerre, déclarant compris
 // vrai si uid est protégé par son bouclier de débutant face à « by » (une guerre déjà ouverte entre eux passe outre)
 async function shielded(db, uid, by, now) {
   if (!uid || uid === by) return false;
@@ -597,7 +598,10 @@ async function handleApi(req, env, url, deps = {}) {
     let mybt = []; try { const mr = await db.prepare(`SELECT data FROM sbattles WHERE uid = ?`).bind(user.id).first(); if (mr) mybt = JSON.parse(mr.data).filter(x => x.srv && x.r1 > now); } catch (e) {}
     const sk = ((await db.prepare(`SELECT id, z, nuke, by, target FROM strikes WHERE t > ? ORDER BY id DESC LIMIT 30`).bind(now - 90000).all()).results || []).map(s => ({ ...s, nuke: !!s.nuke }));
     const mysk = ((await db.prepare(`SELECT id, z, nuke, by FROM strikes WHERE target = ? AND applied = 0 ORDER BY id LIMIT 20`).bind(user.id).all()).results || []).map(s => ({ ...s, nuke: !!s.nuke }));
-    let wd = []; try { wd = ((await db.prepare(`SELECT id, by, target, z, sup, opened, until FROM wardecl WHERE (opened IS NULL AND t > ?) OR until > ?`).bind(now - 172800000, now).all()).results || []).map(w => ({ id: w.id, by: w.by, target: w.target, z: w.z, sup: JSON.parse(w.sup || '[]'), open: !!w.opened, left: w.opened ? w.until - now : null })); } catch (e) {}
+    let wd = []; try {
+      // déclarations qui avaient déjà assez de soutiens quand le seuil est passé de 5 à 3
+      for (const w of ((await db.prepare(`SELECT id, sup FROM wardecl WHERE opened IS NULL AND t > ?`).bind(now - 172800000).all()).results || [])) if (JSON.parse(w.sup || '[]').length >= WAR_SUP) await db.prepare(`UPDATE wardecl SET opened = ?, until = ? WHERE id = ? AND opened IS NULL`).bind(now, now + 54000000, w.id).run();
+      wd = ((await db.prepare(`SELECT id, by, target, z, sup, opened, until FROM wardecl WHERE (opened IS NULL AND t > ?) OR until > ?`).bind(now - 172800000, now).all()).results || []).map(w => ({ id: w.id, by: w.by, target: w.target, z: w.z, sup: JSON.parse(w.sup || '[]'), open: !!w.opened, left: w.opened ? w.until - now : null })); } catch (e) {}
     const pend = isMod ? (((await db.prepare(`SELECT COUNT(*) n FROM media WHERE status = 'pending'`).first()) || {}).n || 0) : 0;
     if (since === v) return json({ v, same: true, me: user.id, role, pend, ally, mv, bt, mybt, sk, mysk, wd });
     const zs = (await db.prepare(`SELECT z, uid, g, bld FROM zones`).all()).results || [];
@@ -696,9 +700,9 @@ async function handleApi(req, env, url, deps = {}) {
     const sup = JSON.parse(w.sup || '[]');
     if (sup.includes(user.id)) return json({ error: 'Tu soutiens déjà cette guerre.' }, 409);
     sup.push(user.id);
-    if (sup.length >= 5) await db.prepare(`UPDATE wardecl SET sup = ?, opened = ?, until = ? WHERE id = ?`).bind(JSON.stringify(sup), now, now + 54000000, w.id).run();
+    if (sup.length >= WAR_SUP) await db.prepare(`UPDATE wardecl SET sup = ?, opened = ?, until = ? WHERE id = ?`).bind(JSON.stringify(sup), now, now + 54000000, w.id).run();
     else await db.prepare(`UPDATE wardecl SET sup = ? WHERE id = ?`).bind(JSON.stringify(sup), w.id).run();
-    return json({ ok: true, open: sup.length >= 5 });
+    return json({ ok: true, open: sup.length >= WAR_SUP });
   }
   if (path === '/api/world/strike' && req.method === 'POST') {
     const b = await req.json().catch(() => ({}));
