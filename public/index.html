@@ -675,11 +675,21 @@ body.rm *,body.rm *::before,body.rm *::after{animation:none!important;transition
 <canvas id="map" role="img" aria-label="Carte du monde interactive : clique une zone pour l’ouvrir"></canvas>
 
 <style>#chec{position:fixed;z-index:16;left:50%;transform:translateX(-50%);bottom:18px;display:flex;align-items:center;gap:10px;padding:8px 14px 8px 8px;border-radius:999px;background:rgba(10,34,42,.94);border:1.5px solid #e2433b;box-shadow:0 8px 24px rgba(0,0,0,.4);color:#f3e6d8;font:700 13px Inter,sans-serif;pointer-events:none;white-space:nowrap}
-#chec .fl{width:26px;height:26px;border-radius:6px;background:#d52b1e;position:relative;flex:none}#chec .fl:before,#chec .fl:after{content:'';position:absolute;background:#fff;left:50%;top:50%;transform:translate(-50%,-50%)}#chec .fl:before{width:16px;height:5px}#chec .fl:after{width:5px;height:16px}
+#chec[hidden]{display:none}#chef{display:flex;gap:4px;flex:none}#chef svg{width:26px;height:26px;border-radius:6px;display:block}#chet{white-space:nowrap}
 #chec b{color:#ff8a3a;font-weight:800;font-size:15px;font-variant-numeric:tabular-nums}#chec b.n{color:#f3e6d8;font-size:inherit}
-@media(max-width:760px){#chec{bottom:calc(84px + env(safe-area-inset-bottom,0px));font-size:11.5px;padding:6px 12px 6px 6px;gap:8px}#chec b{font-size:13px}#chec .fl{width:22px;height:22px}}</style>
-<div id="chec"><span class="fl"></span><span>La <b class="n">Suisse</b> ouvre son territoire dans <b id="chet">…</b></span></div>
-<script>(()=>{const T=Date.parse('2026-12-26T12:39:00Z'),el=document.getElementById('chec'),tx=document.getElementById('chet');if(Date.now()>=T){el.remove();return}const p=n=>String(n).padStart(2,'0');let iv;const u=()=>{let s=Math.floor((T-Date.now())/1000);if(s<=0){tx.textContent='maintenant !';clearInterval(iv);setTimeout(()=>location.reload(),4000);return}const d=Math.floor(s/86400);s%=86400;tx.textContent=(d?d+' j ':'')+p(Math.floor(s/3600))+':'+p(Math.floor(s%3600/60))+':'+p(s%60)};iv=setInterval(u,1000);u()})()</script>
+@media(max-width:760px){#chec{bottom:calc(84px + env(safe-area-inset-bottom,0px));font-size:11.5px;padding:6px 12px 6px 6px;gap:8px}#chec b{font-size:13px}#chef{display:grid;grid-auto-flow:column;gap:3px}#chef svg{width:22px;height:22px}#chef:has(svg:nth-child(3)){grid-auto-flow:row;grid-template-columns:auto auto}#chef:has(svg:nth-child(3)) svg{width:17px;height:17px;border-radius:4px}#chec:has(svg:nth-child(3)){white-space:normal;width:max-content;max-width:min(290px,calc(100vw - 110px));border-radius:16px;line-height:1.35}}</style>
+<div id="chec" hidden><span id="chef"></span><span><b class="n" id="chen"></b> <span id="chev"></span> <b id="chet">…</b></span></div>
+<script>(()=>{ // ouvertures de pays : chaque chrono s'affiche de « from » à « at », puis les pays s'ouvrent
+const V=window.WC_WAVES=[{c:['CHE'],n:'La Suisse',v:'ouvre son territoire dans',from:0,at:Date.parse('2026-12-26T12:39:00Z')},
+ {c:['BEL','LUX','PRT','TUN'],n:'Belgique, Luxembourg, Portugal et Tunisie',v:'ouvrent dans',from:Date.parse('2026-12-26T12:39:00Z'),at:Date.parse('2026-12-31T12:39:00Z')}];
+const F={CHE:'<rect width="26" height="26" fill="#d52b1e"/><path d="M10.500 5h5v5.500H21v5h-5.500V21h-5v-5.500H5v-5h5.500z" fill="#fff"/>',
+BEL:'<rect width="9" height="26" fill="#111"/><rect x="8.600" width="9" height="26" fill="#fdda24"/><rect x="17.300" width="8.700" height="26" fill="#ef3340"/>',
+LUX:'<rect width="26" height="26" fill="#fff"/><rect width="26" height="8.700" fill="#ea141d"/><rect y="17.300" width="26" height="8.700" fill="#51adda"/>',
+PRT:'<rect width="26" height="26" fill="#d9241c"/><rect width="10.400" height="26" fill="#046a38"/><circle cx="10.400" cy="13" r="4.600" fill="#ffe000"/><rect x="8.200" y="10.400" width="4.400" height="5.400" rx="1.600" fill="#fff" stroke="#d9241c" stroke-width="1.300"/>',
+TUN:'<rect width="26" height="26" fill="#e70013"/><circle cx="13" cy="13" r="7.500" fill="#fff"/><circle cx="13" cy="13" r="5.400" fill="#e70013"/><circle cx="14.600" cy="13" r="4.400" fill="#fff"/><path d="M12 13l4.600-1.500-2.900 3.900v-4.800l2.900 3.900z" fill="#e70013"/>'};
+const now=Date.now(),w=V.find(x=>now>=x.from&&now<x.at),el=document.getElementById('chec');if(!w){el.remove();return}
+const tx=document.getElementById('chet');document.getElementById('chef').innerHTML=w.c.map(c=>`<svg viewBox="0 0 26 26" aria-hidden="true">${F[c]}</svg>`).join('');document.getElementById('chen').textContent=w.n;document.getElementById('chev').textContent=w.v;el.hidden=false;
+const p=n=>String(n).padStart(2,'0');let iv;const u=()=>{let s=Math.floor((w.at-Date.now())/1000);if(s<=0){tx.textContent='maintenant !';clearInterval(iv);setTimeout(()=>location.reload(),4000);return}const d=Math.floor(s/86400);s%=86400;tx.textContent=(d?d+' j ':'')+p(Math.floor(s/3600))+':'+p(Math.floor(s%3600/60))+':'+p(s%60)};iv=setInterval(u,1000);u()})()</script>
 <header id="hud">
  <button class="btn-ic" id="burger" aria-label="Ouvrir le menu"></button>
  <div class="brand" id="brand"><svg class="logo" viewBox="0 0 64 64" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M10 4H20V13H26V4H38V13H44V4H54V60L43 47L32 60L21 47L10 60Z M32 19a11 11 0 1 0 0.01 0Z"/><g fill="none" stroke="currentColor" stroke-width="2.4"><ellipse cx="32" cy="30" rx="4.6" ry="11"/><path d="M21 30h22M23 24.5h18M23 35.5h18"/></g></svg><span class="wm">WORLD CLAIM</span></div>
@@ -947,7 +957,7 @@ const MODES={pied:{n:'À pied',ic:'helmet',v:5,cap:0},tank:{n:'Blindés',ic:'tan
 const SPEEDS=[60,600,3600];
 const CQMAX=3,CMAX=3,SPYC=2000;const cqToday=()=>state.fac&&state.fac.cqDay===day()?(state.fac.cqN||0):0;
 const cqHelp=m=>{const B=battleAtAny(m.to);return B?B.a0!=='P':!!m.side};const cqPend=()=>{const T=new Set();for(const m of state.mv||[])if(m.own==='P'&&!m.remote&&m.kind==='attack'&&!cqHelp(m)&&state.owner[m.to]!=='P')T.add(m.to);for(const B of (state.battles||[]))if(B.a0==='P'&&!B.remote&&!B.reb)T.add(B.z);return T};const cqUsed=()=>cqToday()+cqPend().size;
-const CHE_AT=Date.parse('2026-12-26T12:39:00Z');const OPEN=['FRA','ESP','ITA'].concat(Date.now()>=CHE_AT?['CHE']:[]);const OPENN={FRA:'France',ESP:'Espagne',ITA:'Italie',CHE:'Suisse'};
+const OPEN=['FRA','ESP','ITA'].concat(...window.WC_WAVES.filter(w=>Date.now()>=w.at).map(w=>w.c));const OPENN={FRA:'France',ESP:'Espagne',ITA:'Italie',CHE:'Suisse',BEL:'Belgique',LUX:'Luxembourg',PRT:'Portugal',TUN:'Tunisie'};
 const isOpen=i=>OPEN.includes(Z[i].c);
 const BOTS0=[
  {id:'b11',n:'Ligue du Nord',c:'#2a9d8f',seed:'Lille',sz:4},
@@ -1025,7 +1035,7 @@ function buildMap(){
  mCountry=new Path2D();gp.context(mCountry)(topojson.mesh(W.topo,obj,(a,b)=>a!==b&&Z[idx.get(a)].c!==Z[idx.get(b)].c));
  mCoast=new Path2D();gp.context(mCoast)(topojson.mesh(W.topo,obj,(a,b)=>a===b));
  cityXY=C.map(c=>proj([c[1],c[2]]));
- lockP=new Path2D();Z.forEach((z,i)=>{if(!isOpen(i))lockP.addPath(paths[i])});
+ for(const z of Z)if(z.n==="d'Anvers"||z.n==='d’Anvers')z.n='Anvers';lockP=new Path2D();Z.forEach((z,i)=>{if(!isOpen(i))lockP.addPath(paths[i])});
  {const agg={};Z.forEach((z,i)=>{if(isOpen(i))return;const a=agg[z.c]||(agg[z.c]={ar:0,best:-1,bar:0});a.ar+=z.ar;if(z.ar>a.bar){a.bar=z.ar;a.best=i}});lockPins=Object.values(agg).filter(a=>a.ar>60000).map(a=>({i:a.best,ar:a.ar}))}
 }
 function resize(){dpr=Math.min(2,window.devicePixelRatio||1);Wd=innerWidth;Ht=innerHeight;cv.width=Wd*dpr;cv.height=Ht*dpr;
