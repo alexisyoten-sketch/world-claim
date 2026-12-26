@@ -707,11 +707,15 @@ body.rm *,body.rm *::before,body.rm *::after{animation:none!important;transition
 <div id="chec" hidden><span id="chef"></span><span><b class="n" id="chen"></b> <span id="chev"></span> <b id="chet">…</b></span></div>
 <script>(()=>{ // ouvertures de pays : chaque chrono s'affiche de « from » à « at », puis les pays s'ouvrent
 const V=window.WC_WAVES=[{c:['CHE'],n:'La Suisse',v:'ouvre son territoire dans',from:0,at:Date.parse('2026-12-26T12:39:00Z')},
- {c:['BEL','LUX','PRT','TUN'],n:'Belgique, Luxembourg, Portugal et Tunisie',v:'ouvrent dans',from:Date.parse('2026-12-26T12:39:00Z'),at:Date.parse('2026-12-31T12:39:00Z')}];
+ {c:['BEL','LUX','PRT','TUN'],n:'Belgique, Luxembourg, Portugal et Tunisie',v:'ouvrent dans',from:Date.parse('2026-12-26T12:39:00Z'),at:Date.parse('2026-12-31T12:39:00Z')},
+ {c:['DEU','GBR','NLD'],n:'Allemagne, Royaume\u2011Uni et Pays\u2011Bas',v:'ouvrent dans',from:Date.parse('2026-12-31T12:39:00Z'),at:Date.parse('2027-01-05T12:39:00Z')}];
 const F={CHE:'<rect width="26" height="26" fill="#d52b1e"/><path d="M10.500 5h5v5.500H21v5h-5.500V21h-5v-5.500H5v-5h5.500z" fill="#fff"/>',
 BEL:'<rect width="9" height="26" fill="#111"/><rect x="8.600" width="9" height="26" fill="#fdda24"/><rect x="17.300" width="8.700" height="26" fill="#ef3340"/>',
 LUX:'<rect width="26" height="26" fill="#fff"/><rect width="26" height="8.700" fill="#ea141d"/><rect y="17.300" width="26" height="8.700" fill="#51adda"/>',
 PRT:'<rect width="26" height="26" fill="#d9241c"/><rect width="10.400" height="26" fill="#046a38"/><circle cx="10.400" cy="13" r="4.600" fill="#ffe000"/><rect x="8.200" y="10.400" width="4.400" height="5.400" rx="1.600" fill="#fff" stroke="#d9241c" stroke-width="1.300"/>',
+DEU:'<rect width="26" height="8.800" fill="#111"/><rect y="8.600" width="26" height="8.900" fill="#dd0000"/><rect y="17.300" width="26" height="8.700" fill="#ffce00"/>',
+NLD:'<rect width="26" height="26" fill="#fff"/><rect width="26" height="8.700" fill="#ae1c28"/><rect y="17.300" width="26" height="8.700" fill="#21468b"/>',
+GBR:'<rect width="26" height="26" fill="#012169"/><path d="M0 0l26 26M26 0L0 26" stroke="#fff" stroke-width="5"/><path d="M0 0l26 26M26 0L0 26" stroke="#c8102e" stroke-width="2"/><path d="M13 0v26M0 13h26" stroke="#fff" stroke-width="8"/><path d="M13 0v26M0 13h26" stroke="#c8102e" stroke-width="4.600"/>',
 TUN:'<rect width="26" height="26" fill="#e70013"/><circle cx="13" cy="13" r="7.500" fill="#fff"/><circle cx="13" cy="13" r="5.400" fill="#e70013"/><circle cx="14.600" cy="13" r="4.400" fill="#fff"/><path d="M12 13l4.600-1.500-2.900 3.900v-4.800l2.900 3.900z" fill="#e70013"/>'};
 const now=Date.now(),w=V.find(x=>now>=x.from&&now<x.at),el=document.getElementById('chec');if(!w){el.remove();return}
 const tx=document.getElementById('chet');document.getElementById('chef').innerHTML=w.c.map(c=>`<svg viewBox="0 0 26 26" aria-hidden="true">${F[c]}</svg>`).join('');document.getElementById('chen').textContent=w.n;document.getElementById('chev').textContent=w.v;el.hidden=false;
@@ -788,7 +792,7 @@ document.addEventListener('click',e=>{if(!e.target.closest('#reset-game'))return
 document.addEventListener('click',e=>{if(!e.target.closest('#logopick')&&!e.target.closest('#brand'))$('#logopick').hidden=true});
 setLogo(logoK);
 /* ---------- mise à jour du jeu pour les joueurs déjà connectés ---------- */
-const WCVER='cd58bcd26d';let verNew=false,verHid=0;
+const WCVER='7ccbcfacf3';let verNew=false,verHid=0;
 async function verReload(){try{await Promise.race([pushSave(),new Promise(r=>setTimeout(r,2500))])}catch(e){}location.reload()}
 async function verCheck(){if(verNew||!/^https?:$/.test(location.protocol))return;try{const r=await fetch('/version.json',{cache:'no-store'});if(!r.ok)return;const d=await r.json();if(!d.v||d.v===WCVER)return;
  try{if(sessionStorage.getItem('wc-ver')===d.v)return}catch(e){}verNew=d.v;const b=document.createElement('div');b.id='verb';b.setAttribute('role','status');b.innerHTML='<span><b>Nouvelle version du jeu</b><small>Ta partie est sauvegardée.</small></span><button class="btn pri" id="ver-go">Mettre à jour</button>';document.body.appendChild(b);$('#ver-go').onclick=e=>{e.target.disabled=true;verGo()}}catch(e){}}
@@ -1008,7 +1012,7 @@ const MODES={pied:{n:'À pied',ic:'helmet',v:5,cap:0},tank:{n:'Blindés',ic:'tan
 const SPEEDS=[60,600,3600];
 const CQMAX=3,CMAX=3,SPYC=2000;const cqD=()=>Math.floor((Date.now()+36e5)/864e5),cqNext=()=>24-((Date.now()+36e5)%864e5)/36e5;const cqToday=()=>state.fac&&state.fac.cqDay===cqD()?(state.fac.cqN||0):0;
 const cqHelp=m=>{const B=battleAtAny(m.to);return B?B.a0!=='P':!!m.side};const cqPend=()=>{const T=new Set(),lim=state.t-.5;for(const m of state.mv||[])if(m.t1>lim&&m.own==='P'&&!m.remote&&m.kind==='attack'&&!cqHelp(m)&&state.owner[m.to]!=='P')T.add(m.to);for(const B of (state.battles||[]))if(B.t1>lim&&B.a0==='P'&&!B.remote&&!B.reb)T.add(B.z);return T};const cqUsed=()=>cqToday()+cqPend().size;
-const OPEN=['FRA','ESP','ITA'].concat(...window.WC_WAVES.filter(w=>Date.now()>=w.at).map(w=>w.c));const OPENN={FRA:'France',ESP:'Espagne',ITA:'Italie',CHE:'Suisse',BEL:'Belgique',LUX:'Luxembourg',PRT:'Portugal',TUN:'Tunisie'};
+const OPEN=['FRA','ESP','ITA'].concat(...window.WC_WAVES.filter(w=>Date.now()>=w.at).map(w=>w.c));const OPENN={FRA:'France',ESP:'Espagne',ITA:'Italie',CHE:'Suisse',BEL:'Belgique',LUX:'Luxembourg',PRT:'Portugal',TUN:'Tunisie',DEU:'Allemagne',GBR:'Royaume-Uni',NLD:'Pays-Bas'};
 const isOpen=i=>OPEN.includes(Z[i].c);
 const BOTS0=[
  {id:'b11',n:'Ligue du Nord',c:'#2a9d8f',seed:'Lille',sz:4},
