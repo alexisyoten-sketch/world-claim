@@ -1,0 +1,19 @@
+{
+  "id": "/",
+  "name": "World Claim",
+  "short_name": "World Claim",
+  "description": "Conquiers la vraie carte du monde en temps réel, contre de vrais joueurs.",
+  "lang": "fr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "any",
+  "background_color": "#0a222a",
+  "theme_color": "#0a222a",
+  "categories": ["games"],
+  "icons": [
+    { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/mask-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

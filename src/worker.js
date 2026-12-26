@@ -61,6 +61,7 @@ async function ensureSchema(db) {
     db.prepare(`CREATE TABLE IF NOT EXISTS swaps (id INTEGER PRIMARY KEY AUTOINCREMENT, a TEXT, b TEXT, gk TEXT, gn INTEGER, wk TEXT, wn INTEGER, st TEXT, t INTEGER)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS deliv (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, k TEXT, q INTEGER, src TEXT, t INTEGER, done INTEGER DEFAULT 0)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS nations (chief TEXT PRIMARY KEY, regime TEXT, title TEXT, discord TEXT, rt INTEGER)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS logincodes (code TEXT PRIMARY KEY, uid TEXT, exp INTEGER)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS annex (z INTEGER PRIMARY KEY, uid TEXT, chief TEXT, t INTEGER)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS strikes (id INTEGER PRIMARY KEY AUTOINCREMENT, z INTEGER, nuke INTEGER, by TEXT, target TEXT, t INTEGER, applied INTEGER DEFAULT 0)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS modlog (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, kind TEXT, txt TEXT, t INTEGER)`),
@@ -280,10 +281,18 @@ async function handleApi(req, env, url, deps = {}) {
 
   if (path === '/api/login' && req.method === 'POST') {
     const body = await req.json().catch(() => ({}));
-    const g = await verifyGoogle(body.credential, deps.fetch);
+    // code à usage unique créé depuis une session déjà connectée (appli installée sur iPhone)
+    let viaCode = null;
+    if (body.code) {
+      const code = String(body.code).toUpperCase().replace(/[^A-Z0-9]/g, '');
+      const c = code.length === 8 ? await db.prepare(`DELETE FROM logincodes WHERE code = ? AND exp > ? RETURNING uid`).bind(code, now).first() : null;
+      viaCode = c && await db.prepare(`SELECT * FROM users WHERE id = ?`).bind(c.uid).first();
+      if (!viaCode) return json({ error: 'Code invalide ou expiré. Crée un nouveau code sur le site.' }, 401);
+    }
+    const g = viaCode ? { sub: viaCode.id } : await verifyGoogle(body.credential, deps.fetch);
     if (!g) return json({ error: 'Connexion Google invalide. Réessaie.' }, 401);
-    let user = await db.prepare(`SELECT * FROM users WHERE id = ?`).bind(g.sub).first();
-    if (!user) {
+    let user = viaCode || await db.prepare(`SELECT * FROM users WHERE id = ?`).bind(g.sub).first();
+    if (viaCode) { /* compte existant, rien à mettre à jour */ } else if (!user) {
       await db.prepare(`INSERT INTO users (id, email, name, created) VALUES (?, ?, ?, ?)`).bind(g.sub, g.email, g.name, now).run();
       user = await db.prepare(`SELECT * FROM users WHERE id = ?`).bind(g.sub).first();
     } else {
@@ -312,6 +321,14 @@ async function handleApi(req, env, url, deps = {}) {
     try { JSON.parse(text); } catch { return json({ error: 'Sauvegarde invalide.' }, 400); }
     await db.prepare(`UPDATE users SET save = ?, save_at = ? WHERE id = ?`).bind(text, now, user.id).run();
     return json({ ok: true, save_at: now });
+  }
+
+  if (path === '/api/appcode' && req.method === 'POST') {
+    if (user.banned) return json({ error: 'Compte banni.' }, 403);
+    const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789', rnd = crypto.getRandomValues(new Uint8Array(8)); let code = ''; for (const x of rnd) code += A[x % 32];
+    await db.prepare(`DELETE FROM logincodes WHERE uid = ? OR exp < ?`).bind(user.id, now).run();
+    await db.prepare(`INSERT INTO logincodes (code, uid, exp) VALUES (?, ?, ?)`).bind(code, user.id, now + 600000).run();
+    return json({ code });
   }
 
   if (path === '/api/logout' && req.method === 'POST') {
