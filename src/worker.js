@@ -62,6 +62,8 @@ async function ensureSchema(db) {
     db.prepare(`CREATE TABLE IF NOT EXISTS deliv (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, k TEXT, q INTEGER, src TEXT, t INTEGER, done INTEGER DEFAULT 0)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS nations (chief TEXT PRIMARY KEY, regime TEXT, title TEXT, discord TEXT, rt INTEGER)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS logincodes (code TEXT PRIMARY KEY, uid TEXT, exp INTEGER)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS ideas (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, title TEXT, txt TEXT, cat TEXT, st TEXT DEFAULT 'new', rep TEXT, t INTEGER, hid INTEGER DEFAULT 0)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS ivotes (id INTEGER, uid TEXT, PRIMARY KEY (id, uid))`),
     db.prepare(`CREATE TABLE IF NOT EXISTS annex (z INTEGER PRIMARY KEY, uid TEXT, chief TEXT, t INTEGER)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS strikes (id INTEGER PRIMARY KEY AUTOINCREMENT, z INTEGER, nuke INTEGER, by TEXT, target TEXT, t INTEGER, applied INTEGER DEFAULT 0)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS modlog (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, kind TEXT, txt TEXT, t INTEGER)`),
@@ -279,6 +281,12 @@ async function handleApi(req, env, url, deps = {}) {
   const now = Date.now();
   const path = url.pathname;
 
+  // liste publique des idées, sans aucun nom de joueur (sert à l'analyse quotidienne)
+  if (path === '/api/ideas/export' && req.method === 'GET') {
+    const h = Math.max(1, Math.min(720, Number(url.searchParams.get('h')) || 720));
+    const L = (await db.prepare(`SELECT i.id, i.title, i.txt, i.cat, i.st, i.t, (SELECT COUNT(*) FROM ivotes v WHERE v.id = i.id) n FROM ideas i WHERE i.hid = 0 AND i.t > ? ORDER BY i.id DESC LIMIT 100`).bind(now - h * 3600000).all()).results || [];
+    return json({ total: L.length, idees: L.map(x => ({ id: x.id, sujet: x.cat, titre: x.title, texte: x.txt, votes: x.n, statut: x.st, date: new Date(x.t).toISOString() })) });
+  }
   if (path === '/api/login' && req.method === 'POST') {
     const body = await req.json().catch(() => ({}));
     // code à usage unique créé depuis une session déjà connectée (appli installée sur iPhone)
@@ -645,7 +653,7 @@ async function handleApi(req, env, url, deps = {}) {
     }
   }
 
-  if (path.startsWith('/api/world') || path.startsWith('/api/chat') || path.startsWith('/api/battle') || path.startsWith('/api/spy') || path.startsWith('/api/market') || path.startsWith('/api/nat') || path.startsWith('/api/dm') || path.startsWith('/api/media') || path.startsWith('/api/mod')) {
+  if (path.startsWith('/api/world') || path.startsWith('/api/chat') || path.startsWith('/api/battle') || path.startsWith('/api/spy') || path.startsWith('/api/market') || path.startsWith('/api/nat') || path.startsWith('/api/idea') || path.startsWith('/api/dm') || path.startsWith('/api/media') || path.startsWith('/api/mod')) {
     if (user.banned) return json({ user: publicUser(user) }, 403);
     await db.prepare(`INSERT INTO players (uid, name, seen, joined) VALUES (?, ?, ?, ?) ON CONFLICT(uid) DO UPDATE SET seen = excluded.seen`).bind(user.id, 'Joueur-' + String(user.id).slice(-4), now, now).run();
   }
@@ -865,6 +873,41 @@ async function handleApi(req, env, url, deps = {}) {
     await db.prepare(`INSERT INTO chat (uid, name, ch, txt, t) VALUES (?, ?, ?, ?, ?)`).bind(user.id, (pl && pl.name) || 'Joueur', ch, txt, now).run();
     await db.prepare(`DELETE FROM chat WHERE id < (SELECT MAX(id) - 2000 FROM chat)`).run();
     return json({ ok: true });
+  }
+
+  // ---------- boîte à idées ----------
+  if (path === '/api/idea') {
+    if (req.method === 'GET') {
+      const L = (await db.prepare(`SELECT i.id, i.uid, i.title, i.txt, i.cat, i.st, i.rep, i.t, p.name, (SELECT COUNT(*) FROM ivotes v WHERE v.id = i.id) n, (SELECT COUNT(*) FROM ivotes v WHERE v.id = i.id AND v.uid = ?) v FROM ideas i LEFT JOIN players p ON p.uid = i.uid WHERE i.hid = 0 ORDER BY i.id DESC LIMIT 300`).bind(user.id).all()).results || [];
+      return json({ adm: isAdmin, mod: isMod, list: L.map(({ uid, ...x }) => ({ ...x, mine: uid === user.id })) });
+    }
+    const b = await req.json().catch(() => ({}));
+    if (b.a === 'new') {
+      const title = String(b.title || '').trim().slice(0, 80), txt = String(b.txt || '').trim().slice(0, 700), cat = ['combat', 'eco', 'pol', 'map', 'ui', 'autre'].includes(b.cat) ? b.cat : 'autre';
+      if (title.length < 6 || txt.length < 15) return json({ error: 'Explique un peu plus ton idée.' }, 400);
+      if (filterText(title).bad || filterText(txt).bad) return json({ error: 'Ton idée contient des mots interdits.' }, 400);
+      if (((await db.prepare(`SELECT COUNT(*) n FROM ideas WHERE uid = ? AND t > ?`).bind(user.id, now - 86400000).first()) || {}).n >= 3) return json({ error: 'Tu peux proposer 3 idées par jour. Reviens demain !' }, 429);
+      if (await db.prepare(`SELECT 1 FROM ideas WHERE hid = 0 AND lower(title) = lower(?)`).bind(title).first()) return json({ error: 'Cette idée existe déjà : vote pour elle.' }, 409);
+      await db.prepare(`INSERT INTO ideas (uid, title, txt, cat, t) VALUES (?, ?, ?, ?, ?)`).bind(user.id, title, txt, cat, now).run();
+      return json({ ok: true });
+    }
+    const x = await db.prepare(`SELECT id, uid, st FROM ideas WHERE id = ? AND hid = 0`).bind(b.id | 0).first(); if (!x) return json({ error: 'Cette idée n’existe plus.' }, 404);
+    if (b.a === 'vote') {
+      if (x.uid === user.id) return json({ error: 'Tu ne peux pas voter pour ta propre idée.' }, 400);
+      if (await db.prepare(`SELECT 1 FROM ivotes WHERE id = ? AND uid = ?`).bind(x.id, user.id).first()) await db.prepare(`DELETE FROM ivotes WHERE id = ? AND uid = ?`).bind(x.id, user.id).run();
+      else await db.prepare(`INSERT OR IGNORE INTO ivotes (id, uid) VALUES (?, ?)`).bind(x.id, user.id).run();
+      return json({ ok: true });
+    }
+    if (b.a === 'del') {
+      if (!isMod && !(x.uid === user.id && x.st === 'new')) return json({ error: 'Action réservée à la modération.' }, 403);
+      await db.prepare(`UPDATE ideas SET hid = 1 WHERE id = ?`).bind(x.id).run(); return json({ ok: true });
+    }
+    if (b.a === 'st') {
+      if (!isAdmin) return json({ error: 'Réservé à l’administrateur.' }, 403);
+      if (!['new', 'etude', 'ok', 'fait', 'non'].includes(b.st)) return json({ error: 'Statut inconnu.' }, 400);
+      await db.prepare(`UPDATE ideas SET st = ?, rep = ? WHERE id = ?`).bind(b.st, String(b.rep || '').trim().slice(0, 300) || null, x.id).run(); return json({ ok: true });
+    }
+    return json({ error: 'Action inconnue.' }, 400);
   }
 
   // ---------- organisation du pays : régime, Discord, gouverneurs, partis, vassaux, échanges ----------
