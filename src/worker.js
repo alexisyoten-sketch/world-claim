@@ -64,6 +64,10 @@ async function ensureSchema(db) {
     db.prepare(`CREATE TABLE IF NOT EXISTS logincodes (code TEXT PRIMARY KEY, uid TEXT, exp INTEGER)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS ideas (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, title TEXT, txt TEXT, cat TEXT, st TEXT DEFAULT 'new', rep TEXT, t INTEGER, hid INTEGER DEFAULT 0)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS ivotes (id INTEGER, uid TEXT, PRIMARY KEY (id, uid))`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS vapid (id INTEGER PRIMARY KEY, jwk TEXT, pub TEXT)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS pushsubs (ep TEXT PRIMARY KEY, uid TEXT, p256dh TEXT, auth TEXT, t INTEGER, lg INTEGER DEFAULT 0)`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS rankbase (m TEXT, uid TEXT, money INTEGER, pts INTEGER, t INTEGER, PRIMARY KEY (m, uid))`),
+    db.prepare(`CREATE TABLE IF NOT EXISTS ranklast (m TEXT PRIMARY KEY, data TEXT, t INTEGER)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS annex (z INTEGER PRIMARY KEY, uid TEXT, chief TEXT, t INTEGER)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS strikes (id INTEGER PRIMARY KEY AUTOINCREMENT, z INTEGER, nuke INTEGER, by TEXT, target TEXT, t INTEGER, applied INTEGER DEFAULT 0)`),
     db.prepare(`CREATE TABLE IF NOT EXISTS modlog (id INTEGER PRIMARY KEY AUTOINCREMENT, uid TEXT, kind TEXT, txt TEXT, t INTEGER)`),
@@ -209,6 +213,39 @@ async function giveBack(db, uid, chief, now) {
   await db.batch(st);
   return zs.length;
 }
+// ---------- classement réel : mêmes chiffres pour tous ----------
+const RANK_RW = [[20000, 50], [10000, 30], [5000, 15]];
+const monthKey = (now) => new Date(now).toLocaleDateString('sv-SE', { timeZone: 'Europe/Paris' }).slice(0, 7);
+async function rankNow(db) {
+  const all = async (q) => (await db.prepare(q).all()).results || [];
+  const P = await all(`SELECT p.uid, p.name, p.fac, p.eco FROM players p JOIN users u ON u.id = p.uid WHERE COALESCE(u.banned, 0) = 0`);
+  const Zn = Object.fromEntries((await all(`SELECT uid, COUNT(*) n FROM zones GROUP BY uid`)).map(x => [x.uid, x.n]));
+  const M = Object.fromEntries((await all(`SELECT chief, COUNT(*) n FROM members WHERE COALESCE(st, 'cit') = 'cit' GROUP BY chief`)).map(x => [x.chief, x.n]));
+  return P.map(p => { let e = {}; try { e = JSON.parse(p.eco || '{}') || {}; } catch (x) {} const z = Zn[p.uid] || 0, mem = p.fac ? 1 + (M[p.uid] || 0) : 0; return { uid: p.uid, n: p.name || 'Joueur', fac: p.fac || '', eco: !!p.eco, money: Math.max(0, Math.round((+e.money || 0) + (+e.bank || 0))), z, mem, pts: p.fac && z ? 100 * z + 5 * mem : 0 }; });
+}
+async function rankAll(db, now) {
+  const m = monthKey(now), L = await rankNow(db);
+  const prev = await db.prepare(`SELECT m FROM rankbase WHERE m < ? ORDER BY m DESC LIMIT 1`).bind(m).first();
+  if (prev) { // nouveau mois : podium et récompenses, une seule fois
+    const done = await db.prepare(`INSERT OR IGNORE INTO ranklast (m, data, t) VALUES (?, '{}', ?) RETURNING m`).bind(prev.m, now).first();
+    if (done) {
+      const B = Object.fromEntries(((await db.prepare(`SELECT uid, money, pts FROM rankbase WHERE m = ?`).bind(prev.m).all()).results || []).map(x => [x.uid, x]));
+      const top = (k) => L.filter(x => B[x.uid] && x[k] - B[x.uid][k] > 0).sort((a, b) => (b[k] - B[b.uid][k]) - (a[k] - B[a.uid][k])).slice(0, 3);
+      const tp = top('money'), tf = top('pts').filter(x => x.fac), st = [], give = (uid, k, q, src) => st.push(db.prepare(`INSERT INTO deliv (uid, k, q, src, t) VALUES (?, ?, ?, ?, ?)`).bind(uid, k, q, src, now));
+      tp.forEach((x, i) => { const s = `Classement du mois : ${i + 1}${i ? 'e' : 'er'} joueur`; give(x.uid, 'argent', RANK_RW[i][0], s); give(x.uid, 'or', RANK_RW[i][1], s); });
+      for (let i = 0; i < tf.length; i++) { const mb = ((await db.prepare(`SELECT uid FROM members WHERE chief = ? AND COALESCE(st, 'cit') = 'cit'`).bind(tf[i].uid).all()).results || []).map(x => x.uid); for (const u of [tf[i].uid, ...mb].slice(0, 100)) { const s = `Classement du mois : ta faction ${i + 1}${i ? 'e' : 're'}`; give(u, 'argent', RANK_RW[i][0] / 2, s); give(u, 'or', Math.round(RANK_RW[i][1] / 2), s); } }
+      st.push(db.prepare(`UPDATE ranklast SET data = ? WHERE m = ?`).bind(JSON.stringify({ f: tf.map(x => x.fac), p: tp.map(x => x.n) }), prev.m), db.prepare(`DELETE FROM rankbase WHERE m < ?`).bind(m));
+      await db.batch(st);
+    }
+  }
+  const base = Object.fromEntries(((await db.prepare(`SELECT uid, money, pts, t FROM rankbase WHERE m = ?`).bind(m).all()).results || []).map(x => [x.uid, x]));
+  const neu = L.filter(x => !base[x.uid] && x.eco);
+  for (let i = 0; i < neu.length; i += 50) await db.batch(neu.slice(i, i + 50).map(x => db.prepare(`INSERT OR IGNORE INTO rankbase (m, uid, money, pts, t) VALUES (?, ?, ?, ?, ?)`).bind(m, x.uid, x.money, x.pts, now)));
+  const last = await db.prepare(`SELECT data FROM ranklast ORDER BY m DESC LIMIT 1`).first();
+  const since = Object.values(base).reduce((a, x) => Math.min(a, x.t), now);
+  return { m, since, last: last ? JSON.parse(last.data) : null, list: L.map(({ eco, ...x }) => ({ ...x, dm: base[x.uid] ? x.money - base[x.uid].money : 0, dp: base[x.uid] ? x.pts - base[x.uid].pts : 0 })) };
+}
+let RANKC = null;
 async function advanceMoves(db, now) {
   // troupes arrivées pendant que l'attaquant est hors ligne : le serveur lance la bataille
   const STALE = 30000, BDUR = 2.5 * 3600000;
@@ -275,7 +312,51 @@ async function advanceBattles(db, now) {
   }
 }
 
+// ---------- notifications sur l'appareil (Web Push, RFC 8291 et 8292) ----------
+const b64u = (b) => btoa(String.fromCharCode(...new Uint8Array(b))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const unb64 = (t) => Uint8Array.from(atob(String(t).replace(/-/g, '+').replace(/_/g, '/')), c => c.charCodeAt(0));
+const cat = (...a) => { const o = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let i = 0; for (const x of a) { o.set(x, i); i += x.length; } return o; };
+const enc = (t) => new TextEncoder().encode(t);
+const PUSH_HOST = /^(fcm\.googleapis\.com|([a-z0-9-]+\.)*push\.services\.mozilla\.com|([a-z0-9-]+\.)*push\.apple\.com|([a-z0-9-]+\.)*notify\.windows\.com)$/;
+const pushOk = (ep) => { try { const u = new URL(ep); return u.protocol === 'https:' && !u.port && PUSH_HOST.test(u.hostname); } catch (e) { return false; } };
+async function vapid(db) {
+  let k = await db.prepare(`SELECT jwk, pub FROM vapid WHERE id = 1`).first();
+  if (!k) {
+    const kp = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+    await db.prepare(`INSERT OR IGNORE INTO vapid (id, jwk, pub) VALUES (1, ?, ?)`).bind(JSON.stringify(await crypto.subtle.exportKey('jwk', kp.privateKey)), b64u(await crypto.subtle.exportKey('raw', kp.publicKey))).run();
+    k = await db.prepare(`SELECT jwk, pub FROM vapid WHERE id = 1`).first();
+  }
+  return k;
+}
+async function hkdf(salt, ikm, info, len) {
+  const k = await crypto.subtle.importKey('raw', ikm, 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, k, len * 8));
+}
+async function pushCrypt(sub, text) {
+  const ua = unb64(sub.p256dh), kp = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const as = new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey)), uk = await crypto.subtle.importKey('raw', ua, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const sh = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: uk }, kp.privateKey, 256));
+  const ikm = await hkdf(unb64(sub.auth), sh, cat(enc('WebPush: info\0'), ua, as), 32), salt = crypto.getRandomValues(new Uint8Array(16));
+  const cek = await hkdf(salt, ikm, enc('Content-Encoding: aes128gcm\0'), 16), nonce = await hkdf(salt, ikm, enc('Content-Encoding: nonce\0'), 12);
+  const key = await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['encrypt']);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, key, cat(enc(text), new Uint8Array([2]))));
+  return cat(salt, new Uint8Array([0, 0, 16, 0, as.length]), as, ct);
+}
+async function pushTo(db, subs, msg, send) {
+  if (!subs.length) return;
+  const v = await vapid(db), jwk = JSON.parse(v.jwk), sk = await crypto.subtle.importKey('jwk', jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  await Promise.all(subs.map(async (s) => {
+    try {
+      const head = b64u(enc('{"typ":"JWT","alg":"ES256"}')) + '.' + b64u(enc(JSON.stringify({ aud: new URL(s.ep).origin, exp: Math.floor(Date.now() / 1000) + 43200, sub: 'https://world-claim.app' })));
+      const sig = b64u(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, sk, enc(head)));
+      const r = await send(s.ep, { method: 'POST', headers: { ttl: '86400', urgency: 'high', 'content-encoding': 'aes128gcm', 'content-type': 'application/octet-stream', authorization: `vapid t=${head}.${sig}, k=${v.pub}` }, body: await pushCrypt(s, JSON.stringify(msg)) });
+      if (r.status === 404 || r.status === 410) await db.prepare(`DELETE FROM pushsubs WHERE ep = ?`).bind(s.ep).run();
+    } catch (e) {}
+  }));
+}
 async function handleApi(req, env, url, deps = {}) {
+  const later = (p) => { const q = p.catch(() => {}); return deps.wait ? deps.wait(q) : q; };
+  const pushSend = deps.push || ((u, o) => fetch(u, o));
   const db = env.DB;
   await ensureSchema(db);
   const now = Date.now();
@@ -329,6 +410,21 @@ async function handleApi(req, env, url, deps = {}) {
     try { JSON.parse(text); } catch { return json({ error: 'Sauvegarde invalide.' }, 400); }
     await db.prepare(`UPDATE users SET save = ?, save_at = ? WHERE id = ?`).bind(text, now, user.id).run();
     return json({ ok: true, save_at: now });
+  }
+
+  if (path === '/api/push/key' && req.method === 'GET') return json({ key: (await vapid(db)).pub });
+  if (path === '/api/push/sub' && req.method === 'POST') {
+    if (user.banned) return json({ error: 'Compte banni.' }, 403);
+    const b = await req.json().catch(() => ({})), k = b.keys || {}, ep = String(b.endpoint || '');
+    if (ep.length > 1000 || !pushOk(ep) || !/^[A-Za-z0-9_-]{80,100}={0,2}$/.test(k.p256dh || '') || !/^[A-Za-z0-9_-]{16,40}={0,2}$/.test(k.auth || '')) return json({ error: 'Appareil non reconnu.' }, 400);
+    await db.prepare(`INSERT INTO pushsubs (ep, uid, p256dh, auth, t) VALUES (?, ?, ?, ?, ?) ON CONFLICT(ep) DO UPDATE SET uid = excluded.uid, p256dh = excluded.p256dh, auth = excluded.auth, t = excluded.t`).bind(ep, user.id, k.p256dh, k.auth, now).run();
+    await db.prepare(`DELETE FROM pushsubs WHERE uid = ? AND ep NOT IN (SELECT ep FROM pushsubs WHERE uid = ? ORDER BY t DESC LIMIT 6)`).bind(user.id, user.id).run();
+    return json({ ok: true });
+  }
+  if (path === '/api/push/unsub' && req.method === 'POST') {
+    const b = await req.json().catch(() => ({}));
+    await db.prepare(`DELETE FROM pushsubs WHERE ep = ? AND uid = ?`).bind(String(b.endpoint || ''), user.id).run();
+    return json({ ok: true });
   }
 
   if (path === '/api/appcode' && req.method === 'POST') {
@@ -872,7 +968,23 @@ async function handleApi(req, env, url, deps = {}) {
     if (b.ch === 'par') { const pm = await myParty(); if (!pm) return json({ error: 'Rejoins d’abord un parti.' }, 400); ch = 'par:' + pm.pid; }
     await db.prepare(`INSERT INTO chat (uid, name, ch, txt, t) VALUES (?, ?, ?, ?, ?)`).bind(user.id, (pl && pl.name) || 'Joueur', ch, txt, now).run();
     await db.prepare(`DELETE FROM chat WHERE id < (SELECT MAX(id) - 2000 FROM chat)`).run();
+    // faction et parti : une notification au plus toutes les 5 minutes par appareil
+    if (ch !== 'monde') await later((async () => {
+      const id = ch.slice(4), fac = ch.startsWith('fac:');
+      const L = (await db.prepare(fac ? `SELECT ep, p256dh, auth FROM pushsubs WHERE uid != ? AND lg < ? AND (uid = ? OR uid IN (SELECT uid FROM members WHERE chief = ?)) LIMIT 30` : `SELECT ep, p256dh, auth FROM pushsubs WHERE uid != ? AND lg < ? AND uid IN (SELECT uid FROM pmembers WHERE pid = ?) LIMIT 30`).bind(...(fac ? [user.id, now - 300000, id, id] : [user.id, now - 300000, id])).all()).results || [];
+      if (!L.length) return;
+      await db.batch(L.map(x => db.prepare(`UPDATE pushsubs SET lg = ? WHERE ep = ?`).bind(now, x.ep)));
+      await pushTo(db, L, { title: ((pl && pl.name) || 'Joueur') + (fac ? ' · Faction' : ' · Parti'), body: txt.slice(0, 160), tag: fac ? 'fac' : 'par', go: fac ? 'fac' : 'par' }, pushSend);
+    })());
     return json({ ok: true });
+  }
+
+  if (path === '/api/world/rank' && req.method === 'GET') {
+    if (!RANKC || now - RANKC.t > 60000) RANKC = { t: now, d: await rankAll(db, now) };
+    const D = RANKC.d, mem = await db.prepare(`SELECT chief FROM members WHERE uid = ? AND COALESCE(st, 'cit') = 'cit'`).bind(user.id).first();
+    const top = (L, f, me) => { const S = L.slice().sort((a, b) => f(b) - f(a) || (a.n < b.n ? -1 : 1)); const i = S.findIndex(x => x.uid === me); return { top: S.slice(0, 20), me: i >= 20 ? { ...S[i], pos: i + 1 } : null, n: S.length }; };
+    const F = D.list.filter(x => x.fac && x.z > 0), mf = mem ? mem.chief : user.id;
+    return json({ me: user.id, mf, since: D.since, last: D.last, fa: top(F, x => x.pts, mf), fm: top(F, x => x.dp, mf), pa: top(D.list, x => x.money, user.id), pm: top(D.list, x => x.dm, user.id) });
   }
 
   // ---------- boîte à idées ----------
@@ -1139,6 +1251,11 @@ async function handleApi(req, env, url, deps = {}) {
     if (last && now - last.t < 1000) return json({ error: 'Doucement : un message par seconde.' }, 429);
     const r = await db.prepare(`INSERT INTO dms (a, b, txt, t) VALUES (?, ?, ?, ?)`).bind(user.id, to, txt, now).run();
     await db.prepare(`DELETE FROM dms WHERE t < ?`).bind(now - 30 * 86400000).run();
+    await later((async () => {
+      const L = (await db.prepare(`SELECT ep, p256dh, auth FROM pushsubs WHERE uid = ?`).bind(to).all()).results || []; if (!L.length) return;
+      const me = await db.prepare(`SELECT name FROM players WHERE uid = ?`).bind(user.id).first();
+      await pushTo(db, L, { title: (me && me.name) || 'Joueur', body: txt.slice(0, 160), tag: 'dm:' + user.id, go: 'dm:' + user.id }, pushSend);
+    })());
     return json({ ok: true, id: r.meta && r.meta.last_row_id });
   }
 
@@ -1273,10 +1390,10 @@ async function handleApi(req, env, url, deps = {}) {
 }
 
 export default {
-  async fetch(req, env) {
+  async fetch(req, env, ctx) {
     const url = new URL(req.url);
     if (url.pathname.startsWith('/api/')) {
-      try { return await handleApi(req, env, url); }
+      try { return await handleApi(req, env, url, { wait: p => ctx.waitUntil(p) }); }
       catch (e) { return json({ error: 'Erreur du serveur. Réessaie dans un instant.' }, 500); }
     }
     return env.ASSETS.fetch(req);

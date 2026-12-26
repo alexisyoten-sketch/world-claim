@@ -6,3 +6,19 @@ self.addEventListener('fetch', e => {
   if (e.request.mode !== 'navigate') return;
   e.respondWith(fetch(e.request).catch(() => new Response(OFF, { headers: { 'content-type': 'text/html; charset=utf-8' } })));
 });
+
+// Messages reçus quand le jeu n'est pas à l'écran
+self.addEventListener('push', e => {
+  let d = {}; try { d = e.data.json(); } catch (x) {}
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(L => {
+    if (L.some(c => c.focused && c.visibilityState === 'visible')) return;
+    return self.registration.showNotification(d.title || 'World Claim', { body: d.body || 'Nouveau message', tag: d.tag || 'msg', renotify: true, icon: '/icons/icon-192.png', badge: '/icons/badge-96.png', data: { go: d.go || '' } });
+  }));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close(); const go = (e.notification.data || {}).go || '';
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then(L => {
+    const c = L[0]; if (c) { c.postMessage({ go }); return c.focus(); }
+    return self.clients.openWindow('/#msg=' + encodeURIComponent(go));
+  }));
+});
