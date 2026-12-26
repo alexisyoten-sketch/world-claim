@@ -827,6 +827,11 @@ async function handleApi(req, env, url, deps = {}) {
       const z = c.z | 0; const g = Math.max(0, Math.min(1e7, c.g | 0));
       const row = await db.prepare(`SELECT uid, bld FROM zones WHERE z = ?`).bind(z).first();
       if (row && row.uid !== user.id && (c.how === 'settle' || await shielded(db, row.uid, user.id, now))) { conflicts.push(z); continue; }
+      if (!row && c.how === 'settle') { // une région attaquée, ou visée par une attaque en route, ne peut pas être choisie
+        let hot = false;
+        for (const t of ['moves', 'sbattles']) for (const q of ((await db.prepare(`SELECT data FROM ${t} WHERE until > ? AND uid != ?`).bind(now, user.id).all()).results || [])) { try { if (JSON.parse(q.data).some(x => x.r1 > now && (t === 'moves' ? x.kind === 'attack' && x.to === z : x.z === z))) hot = true; } catch (e) {} }
+        if (hot) { conflicts.push(z); continue; }
+      }
       if (!row && !had && c.how === 'settle') { await db.prepare(`UPDATE players SET shield = ? WHERE uid = ?`).bind(now + SHIELD_MS, user.id).run(); await db.prepare(`UPDATE wardecl SET until = ?, opened = COALESCE(opened, ?) WHERE (by = ? OR target = ?) AND (opened IS NULL OR until > ?)`).bind(now, now, user.id, user.id, now).run(); }
       if (row && row.uid !== user.id && await db.prepare(`SELECT 1 FROM annex WHERE z = ? AND ((uid = ? AND chief = ?) OR (uid = ? AND chief = ?))`).bind(z, user.id, row.uid, row.uid, user.id).first()) { conflicts.push(z); continue; } // région confiée au pays
       if (row && row.uid !== user.id && btdone.some(x => x.z === z && !x.win && now - x.t < 600000)) { conflicts.push(z); continue; }
