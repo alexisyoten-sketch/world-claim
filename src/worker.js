@@ -514,7 +514,10 @@ async function handleApi(req, env, url, deps = {}) {
       const nat = await db.prepare(`SELECT regime, title, discord FROM nations WHERE chief = ?`).bind(chief).first() || {};
       const lord = await db.prepare(`SELECT p.fac FROM vassals v JOIN players p ON p.uid = v.lord WHERE v.v = ? AND v.st = 'ok'`).bind(chief).first();
       const gz = {}; for (const g of ((await db.prepare(`SELECT g.z, p.name FROM govs g JOIN zones z ON z.z = g.z AND z.uid = g.chief JOIN members m ON m.uid = g.uid AND m.chief = g.chief LEFT JOIN players p ON p.uid = g.uid WHERE g.chief = ?`).bind(chief).all()).results || [])) gz[g.z] = g.name || 'Joueur';
-      return json({ fac: c.fac, chiefName: c.name, members: n + 1, ministers, regime: nat.regime || null, title: nat.title || null, discord: nat.discord || null, lord: lord ? lord.fac : null, govs: gz });
+      const pays = async (q, ...a) => { const seen = new Set(), out = []; for (const x of ((await db.prepare(q).bind(...a).all()).results || [])) if (x.fac && !seen.has(x.uid)) { seen.add(x.uid); out.push({ uid: x.uid, n: x.fac }); } return out; };
+      const allies = await pays(`SELECT p.uid, p.fac FROM alliances a JOIN players p ON p.uid = CASE WHEN a.a = ? THEN a.b ELSE a.a END WHERE a.status = 'ok' AND (a.a = ? OR a.b = ?) ORDER BY p.fac`, chief, chief, chief);
+      const enemies = await pays(`SELECT p.uid, p.fac FROM wardecl w JOIN players p ON p.uid = CASE WHEN w.by = ? THEN w.target ELSE w.by END WHERE w.opened IS NOT NULL AND w.until > ? AND (w.by = ? OR w.target = ?) ORDER BY p.fac`, chief, Date.now(), chief, chief);
+      return json({ allies, enemies, fac: c.fac, chiefName: c.name, members: n + 1, ministers, regime: nat.regime || null, title: nat.title || null, discord: nat.discord || null, lord: lord ? lord.fac : null, govs: gz });
     }
     if (path === '/api/fac' && req.method === 'GET') {
       const F = await myFac();
