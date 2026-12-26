@@ -788,7 +788,7 @@ document.addEventListener('click',e=>{if(!e.target.closest('#reset-game'))return
 document.addEventListener('click',e=>{if(!e.target.closest('#logopick')&&!e.target.closest('#brand'))$('#logopick').hidden=true});
 setLogo(logoK);
 /* ---------- mise à jour du jeu pour les joueurs déjà connectés ---------- */
-const WCVER='2647bf6676';let verNew=false,verHid=0;
+const WCVER='cd58bcd26d';let verNew=false,verHid=0;
 async function verReload(){try{await Promise.race([pushSave(),new Promise(r=>setTimeout(r,2500))])}catch(e){}location.reload()}
 async function verCheck(){if(verNew||!/^https?:$/.test(location.protocol))return;try{const r=await fetch('/version.json',{cache:'no-store'});if(!r.ok)return;const d=await r.json();if(!d.v||d.v===WCVER)return;
  try{if(sessionStorage.getItem('wc-ver')===d.v)return}catch(e){}verNew=d.v;const b=document.createElement('div');b.id='verb';b.setAttribute('role','status');b.innerHTML='<span><b>Nouvelle version du jeu</b><small>Ta partie est sauvegardée.</small></span><button class="btn pri" id="ver-go">Mettre à jour</button>';document.body.appendChild(b);$('#ver-go').onclick=e=>{e.target.disabled=true;verGo()}}catch(e){}}
@@ -894,7 +894,12 @@ const B={
 };
 const ECO=['champ','puits','usine','mine','synth'];
 function myGar(i){const g=state.gar[i]||0;if(mine(i))return g;const by=(state.garBy||{})[i]||{};return Math.min(by.P||0,g)}
-function garHTML(i){const g=state.gar[i]||0,me=myGar(i),o=state.owner[i];const rows=[];if(me>0)rows.push(['Toi',me,1]);if(g-me>0)rows.push([ownerName(o),g-me,0]);
+// ville de mon pays qui n'est pas à moi : seul le serveur garde la garnison, donc on passe toujours par lui
+const garCan=i=>!!mpNat&&(natMyGov().includes(+i)||(mpNat.posts||[]).includes('def'));
+function garAlly(i){if(Date.now()-mpNatT>10000)setTimeout(mpNatLoad,0);const g=state.gar[i]||0,can=garCan(i),bt=battleAtAny(i);return `<div class="sec"><h3>${I('shield')} Garnison · ${fmt(g)} soldats</h3><div class="card">${can?`<div class="muted" style="margin:0 0 8px">Tu as ${fmt(state.res.s)} soldats en réserve.</div><div class="btns"><button class="btn sm" data-g="10" ${bt||state.res.s<10?'disabled':''}>Poser 10</button><button class="btn sm" data-g="50" ${bt||state.res.s<50?'disabled':''}>Poser 50</button></div><div class="muted" style="margin-top:8px">Ces soldats sont donnés à ton pays : ils défendent la ville pour de bon et tu ne peux pas les reprendre.</div>`:`<div class="muted">Ici, seuls le chef, le ministre de la Défense et le gouverneur de la région peuvent poser des soldats. Garde les tiens en réserve : si la ville est attaquée, tu pourras les envoyer en renfort.</div>`}</div></div>`}
+// soldats posés chez un autre avant la correction : ils avaient disparu, on les rend
+function garRefund(){if(!MP||!state.garBy||!mpGot)return;let n=0;for(const z in state.garBy){const p=(state.garBy[z]||{}).P|0;if(p>0&&!mine(+z))n+=p}state.garBy=null;if(n>0){state.res.s+=n;toast(`${I('shield')} Bug corrigé : <b>${fmt(n)} soldats</b> disparus d’une garnison reviennent dans ta réserve.`,'good','v:army');hud();lastHTML='';if(view&&view!=='chat')render();pushSave()}}
+function garHTML(i){if(MP&&!mine(i))return garAlly(i);const g=state.gar[i]||0,me=myGar(i),o=state.owner[i];const rows=[];if(me>0)rows.push(['Toi',me,1]);if(g-me>0)rows.push([ownerName(o),g-me,0]);
  const bt=battleAt(i);return `<div class="sec"><h3>${I('shield')} Garnison · ${fmt(g)} soldats</h3><div class="card">${rows.length?rows.map(r=>`<div class="row" style="padding:6px 0;border-bottom:1px solid var(--line)"><span class="grow"><b>${esc(r[0])}</b>${r[2]?' <span class="tag">à toi</span>':''}</span><b>${fmt(r[1])}</b></div>`).join(''):'<div class="muted">Aucun soldat posé ici.</div>'}
  <div class="muted" style="margin:8px 0 4px">Tu as ${fmt(state.res.s)} soldats en réserve · ${fmt(me)} posés ici</div>
  ${bt?'<div class="warn">Bataille en cours : les renforts doivent venir d\u2019une autre zone.</div>':''}<div class="btns"><button class="btn sm" data-g="10" ${bt||state.res.s<1?'disabled':''}>Poser 10</button><button class="btn sm" data-g="50" ${bt||state.res.s<1?'disabled':''}>Poser 50</button><button class="btn sm" data-g="-10" ${bt||me<1?'disabled':''}>Retirer 10</button><button class="btn sm" data-g="-${me}" ${bt||me<1?'disabled':''}>Tout retirer</button></div>
@@ -2958,6 +2963,7 @@ $('#pbody').addEventListener('click',e=>{if(e.target.closest('[data-refl]')){sta
  if(d.rush){const [id,pay]=d.rush.split(':');rushMv(+id,pay);return}
  if(d.sp){const [k,j]=d.sp.split(':');const arr={cq:state.cq,train:state.train,prod:state.prod,mv:state.mv}[k];if(arr[+j])speedUp(k,arr[+j]);return}
  if(d.g&&battleAt(sel)){toast('Bataille en cours : envoie des renforts depuis une autre zone.','bad');return}
+ if(d.g&&MP&&!mine(sel)){const q=+d.g,z=sel;if(q<=0||state.res.s<q||!garCan(z))return;state.res.s-=q;lastHTML='';render();natPost('gar',{z,q}).then(j=>{if(j){state.obj.garPut=true;toast(`${I('shield')} ${fmt(q)} soldats envoyés à ${zName(z)}. Ils arrivent quand le chef est connecté.`,'good');pushSave()}else state.res.s+=q;hud();lastHTML='';if(view==='zone')render()});return}
  if(d.g){const n=+d.g;state.garBy=state.garBy||{};const by=state.garBy[sel]||(state.garBy[sel]={});if(!mine(sel))by.P=myGar(sel);if(n>0){const m=Math.min(n,state.res.s);if(m>0)state.obj.garPut=true;state.res.s-=m;state.gar[sel]=(state.gar[sel]||0)+m;if(!mine(sel))by.P+=m}else{const m=Math.min(-n,myGar(sel));state.gar[sel]-=m;state.res.s+=m;if(!mine(sel))by.P-=m}lastHTML='';render();return}
  if(d.fast!==undefined){attackCfg.fast=d.fast==='0'?0:d.fast;lastHTML='';render();return}
  if(d.side){attackCfg.side=d.side;lastHTML='';render();return}
@@ -3124,7 +3130,7 @@ function mpBattles(d){if(!d.bt)return;const now=Date.now(),sp=state.speed||1;con
    if(!mpSeenBt.has(id)&&d0==='P'){damageZone(x.z);}if(!mpSeenBt.has(id)&&d0==='P')atkPop('bat',ownerName(a0),x.z,null);if(!mpSeenBt.has(id)&&d0==='P')toast(`${I('swords')} <b>Bataille à ${esc(cityOf(x.z)||Z[x.z].n)}</b> : ${esc(ownerName(a0))} attaque ta zone ! Envoie des renforts.`,'bad',`z:${x.z}`);mpSeenBt.add(id)}
   B.t0=t0;B.t1=t1;B.rA=x.A;B.rD=x.D;B.att[0].s=x.sa;B.def[0].s=x.sd;B.d0=d0;B.def[0].own=d0}}
  const n0=state.battles.length;state.battles=state.battles.filter(B=>!B.remote||keep.has(B.id));if(state.battles.length!==n0)dirty=true;if(view==='wars'){lastHTML='';render()}}
-function mpApply(d){mpApply0(d);try{shSweep()}catch(e){}}
+function mpApply(d){mpApply0(d);try{garRefund()}catch(e){}try{shSweep()}catch(e){}}
 function mpApply0(d){mpPendUpd(d);mpStrikes(d);try{mpWars(d)}catch(e){}if(!d.same&&state.member&&String(state.member).startsWith('u')){const p=(d.players||[]).find(x=>'u'+x.uid===state.member);if(!p||!p.fac){state.member=null;toast('Ta faction a été dissoute par son chef : tu peux en rejoindre une autre.','bad','v:faction')}}if(d.same){mpAllyUpd(d);mpMoves(d);mpBattles(d);mpAdoptBt(d);return}if(d.same)return;mpGot=true;mpV=d.v;mpMe=d.me;mpRole=d.role||'player';mpPlayers={};mpShT=Date.now();for(const p of d.players||[]){mpPlayers[p.uid]=p;if(p.uid!==mpMe)mpPlayerBot(p)}
  state.bots=state.bots.filter(b=>b.real&&mpPlayers[b.id.slice(1)]);
  const srv={};for(const [z,uid,g,bl] of d.zones||[])srv[z]={uid,g,bl};mpServer=srv;
