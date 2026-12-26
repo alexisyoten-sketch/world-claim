@@ -1089,15 +1089,17 @@ function draw(){
   const p=zoneXY[B.z];const r=11/k;ctx.beginPath();ctx.arc(p[0],p[1],r,0,7);ctx.fillStyle='#ff5a5a';ctx.fill();ctx.lineWidth=2/k;ctx.strokeStyle='#fff';ctx.stroke();ctx.beginPath();ctx.moveTo(p[0]-r*.5,p[1]-r*.5);ctx.lineTo(p[0]+r*.5,p[1]+r*.5);ctx.moveTo(p[0]+r*.5,p[1]-r*.5);ctx.lineTo(p[0]-r*.5,p[1]+r*.5);ctx.stroke();ctx.beginPath();ctx.arc(p[0],p[1],r*1.6,-Math.PI/2,-Math.PI/2+clamp((state.t-B.t0)/BMAX,0,1)*Math.PI*2);ctx.strokeStyle='#ff5a5a';ctx.lineWidth=2.5/k;ctx.stroke();dirty=true}
  // movements
  drawForts(k);{const ga=ctx.globalAlpha;ctx.globalAlpha=1;drawBuildings(k);drawPorts(k);drawMyBadge(k);ctx.globalAlpha=ga;ctx.setTransform(dpr*k,0,0,dpr*k,dpr*tr.x,dpr*tr.y)}animNeed=!!state.trip||FXL.length>0||!!(state.msl&&state.msl.length);
- for(const m of state.mv){if(!seeMv(m))continue;animNeed=true;const a=zoneXY[m.from],b=zoneXY[m.to];const p=clamp((state.t-m.t0)/(m.t1-m.t0),0,1);
+ for(let m of state.mv){if(!seeMv(m))continue;animNeed=true;const LW=m.mode==='avion'||m.mode==='bateau'?null:mvWay(m);if(!LW&&m.mode!=='avion'&&m.mode!=='bateau')m={...m,mode:'bateau'};const a=zoneXY[m.from],b=zoneXY[m.to];const p=clamp((state.t-m.t0)/(m.t1-m.t0),0,1);
   const col=m.own==='P'?ownerColor('P'):ownerColor(m.own);const air=m.mode==='avion';
   if(m.mode==='bateau'){const R=seaRoute(m);ctx.setLineDash([6/k,4/k]);ctx.strokeStyle=col;ctx.lineWidth=2/k;ctx.lineJoin='round';ctx.beginPath();ctx.moveTo(R[0][0],R[0][1]);for(let j=1;j<R.length;j++)ctx.lineTo(R[j][0],R[j][1]);ctx.stroke();ctx.setLineDash([]);const P=routeAt(R,p);{let Lt=0,Lw=0;for(let j=1;j<R.length;j++){const d=Math.hypot(R[j][0]-R[j-1][0],R[j][1]-R[j-1][1]);Lt+=d;if(j<R.length-1)Lw+=d}const ashore=R.length>2&&p*Lt>Lw;
    if(ashore){const c=R[R.length-2],w=R[R.length-3];drawUnit({...m,s:0},c[0]*k+tr.x,c[1]*k+tr.y,Math.atan2(c[1]-w[1],c[0]-w[0]),col,k);drawUnit({...m,mode:'pied'},P[0]*k+tr.x,P[1]*k+tr.y,P[2],col,k)}else drawUnit(m,P[0]*k+tr.x,P[1]*k+tr.y,P[2],col,k)}ctx.beginPath();ctx.arc(b[0],b[1],10/k,0,7);ctx.strokeStyle=col;ctx.lineWidth=3/k;ctx.stroke();continue}
   const mx=(a[0]+b[0])/2,my=(a[1]+b[1])/2-(air?Math.hypot(b[0]-a[0],b[1]-a[1])*.25:0);
-  const elite=m.own==='P'&&hasC('skin');if(elite){ctx.save();ctx.shadowColor='#ffd166';ctx.shadowBlur=10;ctx.strokeStyle='rgba(255,209,102,.9)';ctx.lineWidth=3/k;ctx.setLineDash([10/k,6/k]);ctx.lineDashOffset=-(performance.now()/40)/k;ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.quadraticCurveTo(mx,my,b[0],b[1]);ctx.stroke();ctx.restore()}
-  ctx.setLineDash([6/k,4/k]);ctx.strokeStyle=col;ctx.lineWidth=2/k;ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.quadraticCurveTo(mx,my,b[0],b[1]);ctx.stroke();ctx.setLineDash([]);
+  const wayPath=()=>{if(LW){ctx.lineJoin='round';ctx.moveTo(LW[0][0],LW[0][1]);for(let j=1;j<LW.length;j++)ctx.lineTo(LW[j][0],LW[j][1])}else{ctx.moveTo(a[0],a[1]);ctx.quadraticCurveTo(mx,my,b[0],b[1])}};
+  const elite=m.own==='P'&&hasC('skin');if(elite){ctx.save();ctx.shadowColor='#ffd166';ctx.shadowBlur=10;ctx.strokeStyle='rgba(255,209,102,.9)';ctx.lineWidth=3/k;ctx.setLineDash([10/k,6/k]);ctx.lineDashOffset=-(performance.now()/40)/k;ctx.beginPath();wayPath();ctx.stroke();ctx.restore()}
+  ctx.setLineDash([6/k,4/k]);ctx.strokeStyle=col;ctx.lineWidth=2/k;ctx.beginPath();wayPath();ctx.stroke();ctx.setLineDash([]);
+  if(LW){const P=routeAt(LW,p);drawUnit(m,P[0]*k+tr.x,P[1]*k+tr.y,P[2],col,k)}else{
   const q=1-p,x=q*q*a[0]+2*q*p*mx+p*p*b[0],y=q*q*a[1]+2*q*p*my+p*p*b[1];
-  {const dx=2*q*(mx-a[0])+2*p*(b[0]-mx),dy=2*q*(my-a[1])+2*p*(b[1]-my);drawUnit(m,x*k+tr.x,y*k+tr.y,Math.atan2(dy,dx),col,k)}
+  {const dx=2*q*(mx-a[0])+2*p*(b[0]-mx),dy=2*q*(my-a[1])+2*p*(b[1]-my);drawUnit(m,x*k+tr.x,y*k+tr.y,Math.atan2(dy,dx),col,k)}}
   ctx.beginPath();ctx.arc(b[0],b[1],10/k,0,7);ctx.strokeStyle=col;ctx.lineWidth=3/k;ctx.stroke();ctx.beginPath();ctx.arc(b[0],b[1],16/k,0,7);ctx.globalAlpha=.5*iconA;ctx.lineWidth=1.5/k;ctx.stroke();ctx.globalAlpha=iconA}
  // screen space labels
  ctx.setTransform(dpr,0,0,dpr,0,0);
@@ -1376,7 +1378,7 @@ function launch(target,mode,s,useArmes,useTk){if(!isOpen(target)){toast('Ce pays
  if(mode==='pied')tk=0;
  if(s<1){toast('Envoie au moins 1 soldat.','bad');return}
  if(s>state.res.s||tk>state.res.tank||bt>state.res.bateau||av>state.res.avion){toast('Pas assez de troupes ou de véhicules.','bad');return}
- const km=hav(Z[from],Z[target])*(mode==='avion'?1:1.3);const fuel=Math.ceil(km/100*((M.fuel||0)*(tk+bt+av))*(mode==='avion'&&!blv(from,'aero')?1.5:1));if(fuel>state.oil){toast(`Il faut ${fuel} pétrole pour ce trajet.`,'bad');return}
+ const km=mode==='avion'?hav(Z[from],Z[target]):(mode==='bateau'?hav(Z[from],Z[target]):landKm(from,target))*1.3;const fuel=Math.ceil(km/100*((M.fuel||0)*(tk+bt+av))*(mode==='avion'&&!blv(from,'aero')?1.5:1));if(fuel>state.oil){toast(`Il faut ${fuel} pétrole pour ce trajet.`,'bad');return}
  const inF=infraF(from,target,mode);const ut=(attackCfg&&attackCfg.i===target&&attackCfg.ut)||'inf',uc=UNITS[ut].c*s;if(state.money<uc){toast(`Il faut ${fmt(uc)} $ pour équiper cette unité.`,'bad');return}const fast=attackCfg&&attackCfg.i===target?attackCfg.fast:0;const rc=rushCost(km/M.v*inF,s);
  if(fast==='money'&&state.money<rc.money+uc){toast(`Il faut ${fmt(rc.money)} $ pour la marche forcée.`,'bad');return}
  if(fast==='gold'){if(rc.gold>state.gold){toast('Pas assez d’or pour l’express.','bad');return}if(rc.gold>goldLeft()){toast('Limite quotidienne d’or atteinte (200 par jour).','bad');return}}
@@ -2455,7 +2457,7 @@ function attackForm(i){const o=state.owner[i];const want=Math.min(state.res.s,kn
  h+=`<div class="seg" style="margin-bottom:10px">${modes.map(x=>`<button data-mode="${x.m}" class="${attackCfg.mode===x.m?'on':''}" ${x.why?'disabled':''} title="${esc(x.why)}">${I(MODES[x.m].ic)}${MODES[x.m].n}<span class="muted" style="font-size:10.5px">${x.why||MODES[x.m].v+' km/h'}</span></button>`).join('')}</div>`;
  if(!attackCfg.mode)return h+`<div class="muted">Aucune route possible pour l’instant : conquiers une zone voisine, ou construis une base militaire, un port ou un aéroport.</div>`;
  const m=attackCfg.mode,M=MODES[m];const s=clamp(attackCfg.s,0,state.res.s);attackCfg.s=s;
- const orgs=myOrigins(i,m).sort((a,b)=>hav(Z[a],Z[i])-hav(Z[b],Z[i]));if(attackCfg.from==null||!orgs.includes(attackCfg.from))attackCfg.from=orgs[0];const from=attackCfg.from;const km=hav(Z[from],Z[i])*(m==='avion'?1:1.3);const inF=infraF(from,i,m),hrs=km/M.v*inF;
+ const orgs=myOrigins(i,m).sort((a,b)=>hav(Z[a],Z[i])-hav(Z[b],Z[i]));if(attackCfg.from==null||!orgs.includes(attackCfg.from))attackCfg.from=orgs[0];const from=attackCfg.from;const km=m==='avion'?hav(Z[from],Z[i]):(m==='bateau'?hav(Z[from],Z[i]):landKm(from,i))*1.3;const inF=infraF(from,i,m),hrs=km/M.v*inF;
  h+=`<label class="f" for="atk-from">Point de départ des troupes</label><select id="atk-from">${orgs.map(o=>`<option value="${o}" ${o===from?'selected':''}>${blv(o,'base')?'Base militaire · ':''}${esc(cityOf(o)||Z[o].n)} · ${fmt(hav(Z[o],Z[i]))} km</option>`).join('')}</select>`;
  const vk={tank:'tank',bateau:'bateau',avion:'avion'}[m];const perV=m==='avion'?M.cap*(blv(from,'aero')?1:.5):M.cap;const maxS=vk?Math.min(state.res.s,Math.floor(state.res[vk]*perV)):state.res.s;
  if(vk&&s>maxS){s=maxS;attackCfg.s=s}
@@ -3247,7 +3249,18 @@ let natBusy=false;$('#pbody').addEventListener('click',async e=>{const b=e.targe
  else if(d.nsw){const [a,id]=d.nsw.split(':');const s=mpNat.swaps.find(x=>x.id===+id);if(!s)return;const W=NRES[s.wk];if(a==='yes'){if(W.get()<s.wn){toast('Tu n’en as pas assez.','bad');return}W.add(-s.wn)}const j=await natPost('swap',{a,id:+id});if(!j&&a==='yes')W.add(s.wn);if(j){mpSync();pushSave()}hud()}
  }finally{natBusy=false;b.blur();lastHTML='';render()}});
 /* routes et rails : plus le trajet passe par des régions équipées à soi, plus il est rapide */
-function landRoute(a,t){const pv={[a]:-1};let q=[a];while(q.length){const nq=[];for(const z of q)for(const k of Z[z].nb){if(pv[k]!==undefined)continue;pv[k]=z;if(k===t){const p=[];let c=t;while(c!==-1){p.unshift(c);c=pv[c]}return p}if(!passOk(state.owner[k])||hav(Z[a],Z[k])>1700)continue;nq.push(k)}q=nq}return [a,t]}
+/* chemin le plus court par la terre, de région en région. null = pas de route terrestre. own : à qui sont les troupes */
+const LRC=new Map();function landWay(a,t,own){own=own||'P';const key=a+'>'+t+own,c=LRC.get(key),now=performance.now();if(c&&now-c.t<4000)return c.v;
+ const D={[a]:0},pv={[a]:-1},dn=new Set(),h=[[0,a]];const push=e=>{let i=h.push(e)-1;while(i){const p=(i-1)>>1;if(h[p][0]<=h[i][0])break;[h[p],h[i]]=[h[i],h[p]];i=p}};const pop=()=>{const e=h[0],l=h.pop();if(h.length){h[0]=l;let i=0;for(;;){let m=i;const x=2*i+1,y=x+1;if(x<h.length&&h[x][0]<h[m][0])m=x;if(y<h.length&&h[y][0]<h[m][0])m=y;if(m===i)break;[h[m],h[i]]=[h[i],h[m]];i=m}}return e};
+ let v=null;while(h.length){const [d,z]=pop();if(dn.has(z))continue;dn.add(z);if(z===t){v=[];let q=t;while(q!==-1){v.unshift(q);q=pv[q]}break}
+  for(const k of Z[z].nb){if(dn.has(k))continue;let w=1;if(k!==t){if(hav(Z[a],Z[k])>1700)continue;const o=state.owner[k];if(own==='P'){if(!passOk(o))continue}else if(o&&o!==own)w=4}const nd=d+hav(Z[z],Z[k])*w;if(D[k]===undefined||nd<D[k]){D[k]=nd;pv[k]=z;push([nd,k])}}}
+ if(LRC.size>400)LRC.clear();LRC.set(key,{t:now,v});return v}
+function landRoute(a,t){return landWay(a,t)||[a,t]}
+function landKm(a,t){const p=landRoute(a,t);let d=0;for(let i=1;i<p.length;i++)d+=hav(Z[p[i-1]],Z[p[i]]);return d}
+/* point de passage au milieu de la frontière commune à deux régions */
+const BMID={};function borderMid(a,b){const key=a<b?a+'|'+b:b+'|'+a;if(BMID[key]!==undefined)return BMID[key];const each=(i,f)=>{const g=ZF[i].geometry;if(g)for(const P of g.type==='Polygon'?[g.coordinates]:g.coordinates)for(const R of P)for(const c of R)f(c)};const S=new Set();each(a,c=>S.add(c[0]+','+c[1]));const L=[];each(b,c=>{if(S.has(c[0]+','+c[1]))L.push(proj(c))});let v=null;if(L.length){let x=0,y=0;for(const p of L){x+=p[0];y+=p[1]}x/=L.length;y/=L.length;let bd=1e9;for(const p of L){const d=(p[0]-x)**2+(p[1]-y)**2;if(d<bd){bd=d;v=p}}}return BMID[key]=v}
+/* tracé sur la carte ; figé une fois le trajet commencé pour que les troupes ne sautent pas */
+const MWAY=new Map();function mvWay(m){const key=(m.remote||'')+m.own+m.id+'|'+m.from+'>'+m.to;if(MWAY.has(key))return MWAY.get(key);let p=landWay(m.from,m.to,m.own);if(!p)p=landWay(m.from,m.to,'?');let v=null;if(p){v=[zoneXY[m.from]];for(let i=1;i<p.length;i++){const q=borderMid(p[i-1],p[i]);if(q)v.push(q)}v.push(zoneXY[m.to])}if(MWAY.size>500)MWAY.clear();MWAY.set(key,v);return v}
 function infraV(z,mode){if(!mine(z)&&!(state.citizen!=null&&state.home===z))return 1;const r=blv(z,'route')*dmgF(z,'route'),l=blv(z,'rail')*dmgF(z,'rail');return 1+(mode==='tank'?Math.max(.4*r,.3*l):Math.max(.2*r,.6*l))}
 const IFC={};function infraF(from,to,mode){if(mode!=='pied'&&mode!=='tank')return 1;const key=from+'>'+to+mode,c=IFC[key],n=performance.now();if(c&&n-c.t<1500)return c.v;const p=landRoute(from,to);let d=0,T=0;for(let i=1;i<p.length;i++){const k=hav(Z[p[i-1]],Z[p[i]])/2;d+=2*k;T+=k/infraV(p[i-1],mode)+k/infraV(p[i],mode)}const v=(d?T/d:1)*(natReg()==='emp'?.9:1);IFC[key]={t:n,v};return v}
 function drawInfra(){for(const k in state.bld){const i=+k,b=state.bld[k];if(!b||(!b.route&&!b.rail)||!zoneXY[i]||(state.owner[i]!=='P'&&!(state.citizen!=null&&state.home===i)))continue;for(const j of Z[i].nb){if(!zoneXY[j])continue;const c=state.bld[j]||{},own=state.owner[j]==='P';const [x0,y0]=zoneXY[i],[x1,y1]=zoneXY[j];
