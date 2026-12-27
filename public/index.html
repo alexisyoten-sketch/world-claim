@@ -812,7 +812,7 @@ document.addEventListener('click',e=>{if(!e.target.closest('#reset-game'))return
 document.addEventListener('click',e=>{if(!e.target.closest('#logopick')&&!e.target.closest('#brand'))$('#logopick').hidden=true});
 setLogo(logoK);
 /* ---------- mise à jour du jeu pour les joueurs déjà connectés ---------- */
-const WCVER='5360166f4b';let verNew=false,verHid=0;
+const WCVER='f4ea1d6652';let verNew=false,verHid=0;
 async function verReload(){try{await Promise.race([pushSave(),new Promise(r=>setTimeout(r,2500))])}catch(e){}location.reload()}
 async function verCheck(){if(verNew||!/^https?:$/.test(location.protocol))return;try{const r=await fetch('/version.json',{cache:'no-store'});if(!r.ok)return;const d=await r.json();if(!d.v||d.v===WCVER)return;
  try{if(sessionStorage.getItem('wc-ver')===d.v)return}catch(e){}verNew=d.v;const b=document.createElement('div');b.id='verb';b.setAttribute('role','status');b.innerHTML='<span><b>Nouvelle version du jeu</b><small>Ta partie est sauvegardée.</small></span><button class="btn pri" id="ver-go">Mettre à jour</button>';document.body.appendChild(b);$('#ver-go').onclick=e=>{e.target.disabled=true;verGo()}}catch(e){}}
@@ -1175,7 +1175,7 @@ function draw(){
  if(k/fitK>=12){ctx.globalAlpha=.28;for(const key in state.owner){const i=+key;if(!inView(i))continue;ctx.strokeStyle='#0d2128';ctx.lineWidth=.7/k;ctx.stroke(paths[i])}ctx.globalAlpha=1}
  {const A2=relBorders('allie');if(A2){ctx.lineJoin='round';ctx.lineCap='round';ctx.strokeStyle='rgba(4,30,14,.85)';ctx.lineWidth=3.4/k;ctx.stroke(A2);ctx.strokeStyle='#3ddc84';ctx.lineWidth=1.8/k;ctx.stroke(A2)}}
  // pays en guerre avec moi : contour rouge tout autour, au-dessus du vert des alliés
- {const E2=relBorders('guerre');if(E2){ctx.lineJoin='round';ctx.lineCap='round';ctx.strokeStyle='rgba(60,4,8,.85)';ctx.lineWidth=6/k;ctx.stroke(E2);ctx.strokeStyle='#ff2d3d';ctx.lineWidth=3.4/k;ctx.stroke(E2)}}
+ {const E2=relBorders('guerre');if(E2){ctx.lineJoin='round';ctx.lineCap='round';ctx.strokeStyle='rgba(60,4,8,.8)';ctx.lineWidth=2.8/k;ctx.stroke(E2);ctx.strokeStyle='#ff2d3d';ctx.lineWidth=1.5/k;ctx.stroke(E2)}}
  if(sel!=null){ctx.strokeStyle='#1b1f17';ctx.lineWidth=4/k;ctx.stroke(paths[sel]);ctx.strokeStyle='#f0c46a';ctx.lineWidth=2/k;ctx.stroke(paths[sel])}
  if(state.trip){const t=state.trip;const a=zoneXY[t.from],b=zoneXY[t.to];const p=clamp((state.t-t.t0)/(t.t1-t.t0),0,1);const mx=(a[0]+b[0])/2,my=(a[1]+b[1])/2-Math.hypot(b[0]-a[0],b[1]-a[1])*.25;ctx.setLineDash([3/k,4/k]);ctx.strokeStyle='#f3e6d8';ctx.lineWidth=1.6/k;ctx.beginPath();ctx.moveTo(a[0],a[1]);ctx.quadraticCurveTo(mx,my,b[0],b[1]);ctx.stroke();ctx.setLineDash([]);const q=1-p,x=q*q*a[0]+2*q*p*mx+p*p*b[0],y=q*q*a[1]+2*q*p*my+p*p*b[1];{const dx=2*q*(mx-a[0])+2*p*(b[0]-mx),dy=2*q*(my-a[1])+2*p*(b[1]-my);if(t.tk&&t.tk!=='avion')drawVehicle(t.tk,x*k+tr.x,y*k+tr.y,Math.atan2(dy,dx));else drawUnit({mode:'avion',s:0,own:'P'},x*k+tr.x,y*k+tr.y,Math.atan2(dy,dx),'#f3e6d8',k,true)}}
  ctx.globalAlpha=iconA;
@@ -2967,10 +2967,20 @@ function vFaction0(){let h='';const f=state.fac;
 
 function vDiplo(){const r=vDiplo0();r[2]=polHub('diplo')+r[2];r[0]='Politique';return r}
 let dipQ='';
+// une seule vérité pour « en guerre » : guerre déclarée encore ouverte, ou combat en cours entre nos deux pays
+function warSet(){const E={};if(!MP)return E;const boss=state.fac?mpMe:state.member?String(state.member).slice(1):mpMe,us=u=>!!u&&(u===mpMe||u===boss);const add=(u,x)=>{if(!u||us(u)||!mpPlayers[u])return;(E[u]=E[u]||[]).push(x)};
+ for(const w of mpWD||[]){const left=w.left-(Date.now()-mpWDt);if(!w.open||!(left>0))continue;if(us(w.by))add(w.target,{z:w.z,left});else if(us(w.target))add(w.by,{z:w.z,left})}
+ const ov=(a,b,z)=>{const u=usSide(a)?b:usSide(b)?a:null;if(!u||usSide(u)||!/^u/.test(u))return;const k=String(u).slice(1);if(!(E[k]||[]).some(x=>x.z===z))add(k,{z,fight:1})};
+ for(const B of state.battles||[])if(state.t<B.t1)ov(B.a0,B.d0,B.z);
+ for(const m of state.mv||[])if(m.kind==='attack'&&!m.side&&(m.crossed||INV[m.to])&&state.t<m.t1)ov(m.own,state.owner[m.to],m.to);
+ for(const m of state.msl||[])if(m.warned)ov(m.own,state.owner[m.to],m.to);
+ return E}
+function warSync(){if(!MP||!mpMe)return;const E=warSet();let ch=false;for(const b of state.bots){if(!b.real||b.id===state.member)continue;const on=!!E[b.id.slice(1)],r=state.rel[b.id];if(on&&r!=='guerre'){state.rel[b.id]='guerre';ch=true}else if(!on&&r==='guerre'){state.rel[b.id]=mpAlly.ok.includes(b.id.slice(1))&&state.fac?'allie':'neutre';ch=true}}if(ch){dirty=true;scT=null;if(['diplo','wars','zone'].includes(view)){lastHTML='';render()}}}
+setInterval(()=>{try{warSync()}catch(e){}},4000);
 function vDiploMP(){const boss=state.fac?mpMe:state.member?String(state.member).slice(1):null,lead=!!state.fac;const fi=boss&&!lead?facInfo(boss):null;
- const L=state.bots.filter(b=>b.real&&b.id!==state.member&&Object.values(state.owner).includes(b.id));const u=b=>b.id.slice(1),cnt=b=>Object.values(state.owner).filter(o=>o===b.id).length;
+ const war=warSet();const L=state.bots.filter(b=>b.real&&b.id!==state.member&&(war[b.id.slice(1)]||Object.values(state.owner).includes(b.id)));const u=b=>b.id.slice(1),cnt=b=>Object.values(state.owner).filter(o=>o===b.id).length;
  const allies=new Set(lead?mpAlly.ok:fi?(fi.allies||[]).map(x=>x.uid):[]),pass=new Set(lead?mpAlly.pass||[]:[]);
- const W=(mpWD||[]).filter(w=>boss&&(w.by===boss||w.target===boss)),oth=w=>w.by===boss?w.target:w.by;const war={},prep={};for(const w of W)(w.open?war:prep)[oth(w)]=((w.open?war:prep)[oth(w)]||[]).concat(w);
+ const W=(mpWD||[]).filter(w=>boss&&(w.by===boss||w.target===boss)),oth=w=>w.by===boss?w.target:w.by;const prep={};for(const w of W)if(!w.open)(prep[oth(w)]=prep[oth(w)]||[]).push(w);
  const grp=b=>war[u(b)]?'en':allies.has(u(b))?'al':pass.has(u(b))?'pa':'ne';const G={en:[],al:[],pa:[],ne:[]};for(const b of L)G[grp(b)].push(b);for(const k in G)G[k].sort((a,b)=>cnt(b)-cnt(a)||a.n.localeCompare(b.n));
  const zn=z=>z==null?'tout le pays':esc(cityOf(z)||Z[z].n);const row=(b,k,sub,btn)=>`<div class="dpr ${k}">${ctryFlag(u(b),42)}<button class="who dpn" data-ccz="${ctryZone(u(b))}"><b>${esc(b.n)}</b><small>${sub}</small></button><div class="dpb">${btn}</div></div>`;
  const base=b=>`${cnt(b)} région${cnt(b)>1?'s':''} · chef ${esc((mpPlayers[u(b)]||{}).name||'Joueur')}`;const V=(mpNat&&mpNat.vas||[]).filter(v=>v.st==='ok'),vt=b=>{const v=V.find(x=>x.v===u(b)||x.lord===u(b));return v?(v.v===u(b)?' · ton vassal':' · ton suzerain'):''};
@@ -2980,7 +2990,7 @@ function vDiploMP(){const boss=state.fac?mpMe:state.member?String(state.member).
  h+=`<div class="dpt fs">${[['en','swords','Ennemis'],['al','hand','Alliés'],['pa','flag','Passage'],['ne','people','Neutres']].map(([k,ic,n])=>`<button class="${k}" data-dpgo="${k}">${I(ic)}<b>${G[k].length}</b><span>${n}</span></button>`).join('')}</div>`;
  if(lead){const ia=L.filter(b=>mpAlly.inc.includes(u(b))),ip=L.filter(b=>(mpAlly.pinc||[]).includes(u(b)));if(ia.length+ip.length)h+=`<div class="sec fs"><h3>${I('bell')} On attend ta réponse</h3><div class="card dpl">${ia.map(b=>row(b,'','te propose une <b>alliance</b>',`<button class="btn sm pri" data-dip="accept:${b.id}">Accepter</button><button class="btn sm" data-dip="refuse:${b.id}">Refuser</button>`)).join('')}${ip.map(b=>row(b,'','demande à <b>faire passer ses troupes</b> chez toi',`<button class="btn sm pri" data-dip="paccept:${b.id}">Accepter</button><button class="btn sm" data-dip="prefuse:${b.id}">Refuser</button>`)).join('')}</div></div>`}
  const sec=(k,t,d,x,none)=>`<div class="sec fs" id="dp-${k}"><h3 class="dph ${k}">${t}</h3><div class="muted dpd">${d}</div><div class="card dpl">${x||`<div class="muted" style="padding:8px 2px">${none}</div>`}</div></div>`;
- h+=sec('en','Mes ennemis','Une guerre est ouverte : vous pouvez vous attaquer.',G.en.map(b=>row(b,'en',war[u(b)].map(w=>`${zn(w.z)} · encore ${fmtH(Math.max(0,w.left-(Date.now()-mpWDt))/3600000)}`).join('<br>'),(z=>z!=null?`<button class="btn sm red" data-wgo="${z}">Voir le front</button>`:'')(war[u(b)][0].z))).join(''),'Tu n’es en guerre avec personne.');
+ h+=sec('en','Mes ennemis','Une guerre est ouverte : vous pouvez vous attaquer.',G.en.map(b=>row(b,'en',war[u(b)].map(w=>w.fight?`Combat en cours · ${zn(w.z)}`:`${zn(w.z)} · encore ${fmtH(w.left/3600000)}`).join('<br>'),(z=>z!=null?`<button class="btn sm red" data-wgo="${z}">Voir le front</button>`:'')(war[u(b)][0].z))).join(''),'Tu n’es en guerre avec personne.');
  const pr=L.filter(b=>prep[u(b)]);if(pr.length)h+=sec('pr','Guerres en préparation',`La guerre s’ouvre à ${WAR_SUP} soutiens.`,pr.map(b=>row(b,'pr',prep[u(b)].map(w=>`${w.by===boss?'Tu vises':'Il vise'} ${zn(w.z)} · ${w.sup.length}/${WAR_SUP} soutiens`).join('<br>'),(z=>z!=null?`<button class="btn sm" data-wgo="${z}">Voir</button>`:'')(prep[u(b)][0].z))).join(''),'');
  h+=sec('al','Mes alliés','Vos troupes passent l’une chez l’autre et vous pouvez vous aider.',G.al.map(b=>row(b,'al',base(b)+vt(b),lead?`<button class="btn sm" data-dmgo="${esc(u(b))}">Écrire</button>${vt(b)?'':`<button class="btn sm" data-dip="break:${b.id}">Rompre</button>`}`:'')).join(''),'Aucun allié. Propose une alliance à un pays neutre, plus bas.');
  if(G.pa.length||lead)h+=sec('pa','Droit de passage','Vos troupes peuvent se traverser, sans être alliés.',G.pa.map(b=>row(b,'pa',base(b),lead?(out(b)?'<span class="dpw">Alliance demandée</span>':`<button class="btn sm" data-dip="ally:${b.id}">Alliance</button>`)+`<button class="btn sm" data-dip="break:${b.id}">Annuler</button>`:'')).join(''),'Aucun accord de passage.');
@@ -3818,12 +3828,13 @@ const FINFO={};function facInfo(uid){const e=FINFO[uid];if(!e||Date.now()-e.t>30
 /* fiche du pays : drapeau, chef, alliés, ennemis */
 function ctryFlag(uid,w){const me=uid===mpMe,b=me?null:bot('u'+uid),c=me?ownerColor('P'):(b&&b.c)||'#888',im=me?(state.fac&&state.fac.img):b&&b.img;return `<span class="cflag" style="width:${w}px;height:${Math.round(w*.66)}px;background:${esc(c)}">${im?`<img src="${esc(im)}" alt="">`:''}</span>`}
 function ctryZone(uid){const o=uid===mpMe?'P':'u'+uid,p=mpPlayers[uid],h=uid===mpMe?state.home:p&&p.home;if(h!=null&&state.owner[h]===o)return h;const k=Object.keys(state.owner).find(k=>state.owner[k]===o);return k==null?null:+k}
+function ctryFoes(uid,l){const E=warSet(),boss=state.fac?mpMe:state.member?String(state.member).slice(1):mpMe,has=x=>l.some(e=>e.uid===x),nm=x=>(mpPlayers[x]||{}).fac||(mpPlayers[x]||{}).name||'Joueur';if(uid===boss)return l.concat(Object.keys(E).filter(x=>!has(x)).map(x=>({uid:x,n:nm(x)})));return E[uid]&&!has(boss)?l.concat({uid:boss,n:nm(boss)}):l}
 function countryCard(o){const uid=o==='P'?(state.fac?mpMe:null):o&&String(o).startsWith('u')?o.slice(1):null;if(!uid)return '';const d=facInfo(uid);if(!d)return '<div class="card muted" style="margin-bottom:12px">Chargement du pays…</div>';const p=mpPlayers[uid]||{};
  const R=REGS[d.regime],me=uid===mpMe,cn=me?dispName('Toi')+' (toi)':d.chiefName||p.name||'Joueur';
  const L=(t,l,no,cl)=>`<div class="ccl"><span class="muted">${t}${l.length?' · '+l.length:''}</span><div class="ccp">${l.length?l.map(x=>{const z=ctryZone(x.uid);return `<button class="ccb ${cl}" ${z==null?'disabled':`data-ccz="${z}"`}>${ctryFlag(x.uid,24)}${esc(x.n)}</button>`}).join(''):`<span class="ccn">${no}</span>`}</div></div>`;
  return `<div class="card ccard"><div class="row" style="gap:12px">${ctryFlag(uid,48)}<div class="grow" style="min-width:0"><b class="ccname">${esc(d.fac||ownerName(o))}</b>${d.fac?`<div class="muted">${[R&&R.n,d.members+' membre'+(d.members>1?'s':''),d.lord&&'vassal de '+esc(d.lord)].filter(Boolean).join(' · ')}</div>`:'<div class="muted">Joueur sans faction</div>'}</div></div>
  <div class="ccl"><span class="muted">${esc(d.title||(R&&R.t)||'Chef')}</span><button class="who" ${me?'disabled':`data-whou="${esc(uid)}"`} style="padding:0">${mpAva(uid,26)}<b>${esc(cn)}</b></button></div>
- ${d.fac?L('Alliés',d.allies||[],'Aucun','al')+L('En guerre contre',d.enemies||[],'Personne','en'):''}</div>`}
+ ${d.fac?L('Alliés',d.allies||[],'Aucun','al')+L('En guerre contre',ctryFoes(uid,d.enemies||[]),'Personne','en'):''}</div>`}
 document.addEventListener('click',e=>{const b=e.target.closest('[data-ccz]');if(!b)return;const z=+b.dataset.ccz;selectZone(z);flyTo(z)});
 function zonePeopleHTML(i,o){const civ=Object.values(mpPlayers).filter(p=>p.home===i&&p.uid!==mpMe).map(p=>p.name||'Joueur');if(state.home===i)civ.unshift(dispName('Toi')+' (toi)');
  let h=`<div class="sec"><h3>${I('people')} Habitants et gouvernement</h3><div class="card"><div class="row" style="justify-content:space-between"><span class="muted">Civils qui habitent ici</span><b>${civ.length}</b></div>${civ.length?`<div class="muted" style="font-size:12.5px;margin-top:4px">${civ.slice(0,12).map(esc).join(' · ')}${civ.length>12?' …':''}</div>`:''}`;
