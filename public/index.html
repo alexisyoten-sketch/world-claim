@@ -203,6 +203,7 @@ body.pick :is(#nav,#objb,#coach,#ring,#chec,#msgp,#pushh,#invh,#nxb,#evb,#warchi
 .auth-box .lg{justify-content:center}.auth-box h2{font:800 21px Sora,sans-serif;margin:12px 0 6px}.auth-box ul{padding-left:18px;font-size:14px;line-height:1.5}.auth-box p{font-size:14px;line-height:1.45}
 .auth-priv{display:block;margin:12px auto 0;color:var(--mute);font-size:12.5px}
 #atkpop{position:fixed;inset:0;z-index:330;display:grid;place-items:center;background:rgba(30,4,4,.62);backdrop-filter:blur(3px);padding:16px;animation:spf .2s}#atkpop[hidden]{display:none}.spbox.atk{border-color:#ff4d4d;box-shadow:0 20px 60px rgba(0,0,0,.55),0 0 50px rgba(255,60,60,.35)}.spbox.atk .spic{background:#ff4d4d}.spbox.atk h2{color:#ff8a8a}
+#stand{position:fixed;inset:0;z-index:900;display:grid;place-items:center;background:rgba(4,14,18,.86);padding:16px}
 #salepop{position:fixed;inset:0;z-index:320;display:grid;place-items:center;background:rgba(4,14,18,.6);backdrop-filter:blur(3px);padding:16px;animation:spf .2s}#salepop[hidden]{display:none}
 .spbox{width:min(400px,100%);background:#0e2a33;border:1.5px solid #ff8a3a;border-radius:20px;padding:22px;text-align:center;box-shadow:0 20px 60px rgba(0,0,0,.55),0 0 40px rgba(255,122,26,.25);animation:spp .35s cubic-bezier(.2,1.4,.4,1)}
 .spbox{max-height:100%;display:flex;flex-direction:column;min-height:0}.spbox>*{flex:none}.spbox .splist{flex:0 1 auto;min-height:70px;overflow-y:auto;overscroll-behavior:contain;-webkit-overflow-scrolling:touch;padding-right:4px}
@@ -803,7 +804,7 @@ document.addEventListener('click',e=>{if(!e.target.closest('#reset-game'))return
 document.addEventListener('click',e=>{if(!e.target.closest('#logopick')&&!e.target.closest('#brand'))$('#logopick').hidden=true});
 setLogo(logoK);
 /* ---------- mise à jour du jeu pour les joueurs déjà connectés ---------- */
-const WCVER='32719f0ed1';let verNew=false,verHid=0;
+const WCVER='834c119b62';let verNew=false,verHid=0;
 async function verReload(){try{await Promise.race([pushSave(),new Promise(r=>setTimeout(r,2500))])}catch(e){}location.reload()}
 async function verCheck(){if(verNew||!/^https?:$/.test(location.protocol))return;try{const r=await fetch('/version.json',{cache:'no-store'});if(!r.ok)return;const d=await r.json();if(!d.v||d.v===WCVER)return;
  try{if(sessionStorage.getItem('wc-ver')===d.v)return}catch(e){}verNew=d.v;const b=document.createElement('div');b.id='verb';b.setAttribute('role','status');b.innerHTML='<span><b>Nouvelle version du jeu</b><small>Ta partie est sauvegardée.</small></span><button class="btn pri" id="ver-go">Mettre à jour</button>';document.body.appendChild(b);$('#ver-go').onclick=e=>{e.target.disabled=true;verGo()}}catch(e){}}
@@ -845,19 +846,29 @@ function loginScreen(err){authGate(`<h2>Connecte-toi pour jouer</h2><p class="mu
 async function authLogin(cred,code){try{const r=await fetch('/api/login',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(code?{code}:{credential:cred})});const d=await r.json().catch(()=>({}));
  if(r.status===403){bannedScreen(d.user);return}if(!r.ok){loginScreen(d.error||'Connexion impossible, réessaie.');return}
  authTok=d.token;try{localStorage.setItem('wc-auth',authTok)}catch(e){}applyServer(d.user,d.save)}catch(e){loginScreen('Connexion impossible, vérifie ta connexion internet.')}}
+// chaque ouverture du jeu a son numéro (sid) ; ps = la sauvegarde dont elle part. Un appareil resté sur une vieille partie ne peut plus écraser la bonne.
+const SID=Date.now().toString(36)+Math.random().toString(36).slice(2,7);let svChk=0,svOk=false,svBusy=false;
+const svHead=t=>{try{const o=JSON.parse(t);return o&&o.v===1?{sid:o.sid||'',ps:o.ps||'',lr:o.lastReal||0,xp:o.xp||0,rid:o.rid,born:o.born||0}:null}catch(e){return null}};
+function svKeepLocal(L,S){if(!L||!S||L.rid!==S.rid)return false;if(L.sid===S.sid||(S.sid&&L.ps===S.sid))return L.lr>S.lr;if(S.ps&&S.ps===L.sid)return false;
+ if(S.born>L.lr)return false;if(L.born>S.lr)return true;return L.xp>S.xp}
+function standby(){if(window.wcStand)return;window.wcStand=true;window.__wcReset=true;mpOn=false;authTok=null;const d=document.createElement('div');d.id='stand';d.innerHTML=`<div class="spbox"><div class="spic">${I('lock')}</div><h2>Tu joues sur un autre appareil</h2><p class="muted" style="margin:8px 0 16px">Le jeu est en pause ici pour protéger ta partie. Ta progression est bien gardée.</p><button class="btn pri wide">Jouer ici</button></div>`;d.querySelector('button').onclick=()=>location.reload();document.body.appendChild(d)}
+// vrai si on peut enregistrer ; sinon un autre appareil a pris la main
+async function svCheck(){if(!authTok||window.wcStand)return false;try{const r=await fetch('/api/me',{headers:authHdr(),cache:'no-store'});if(!r.ok)return r.status!==401&&r.status!==403;const d=await r.json();const S=d.save&&svHead(typeof d.save==='string'?d.save:JSON.stringify(d.save));svChk=Date.now();if(S&&S.sid!==SID&&svOk){standby();return false}return true}catch(e){return false}}
 function applyServer(u,sv){window.authUser=u;let prevUid=null;try{prevUid=localStorage.getItem('wc-auth-uid');localStorage.setItem('wc-auth-uid',u.id)}catch(e){}
- const local=(()=>{try{return localStorage.getItem(KEY)}catch(e){return null}})();
- if(sv&&sv!==local){let keepLocal=false;try{const L=JSON.parse(local||'null'),S=JSON.parse(sv);keepLocal=!!(L&&S&&prevUid===u.id&&L.rid===S.rid&&(L.lastReal||0)>(S.lastReal||0))}catch(e){}
+ const local=window.__boot!==undefined?window.__boot:(()=>{try{return localStorage.getItem(KEY)}catch(e){return null}})();
+ if(sv&&sv!==local){const keepLocal=prevUid===u.id&&svKeepLocal(svHead(local),svHead(sv));
   if(!keepLocal){window.__wcReset=true;try{localStorage.setItem(KEY,sv)}catch(e){}location.reload();return}}
  if(!sv&&prevUid&&prevUid!==u.id&&local){window.__wcReset=true;try{localStorage.removeItem(KEY)}catch(e){}location.reload();return}
  lastPushed=sv;authClose();pushSave();mpStart()}
-async function pushSave(keep){if(!authTok)return;let s=null;try{save();s=localStorage.getItem(KEY)}catch(e){}if(!s||s===lastPushed)return;
- try{const r=await fetch('/api/save',{method:'POST',headers:authHdr(),body:s,keepalive:!!keep&&s.length<60000});if(r.ok)lastPushed=s;else if(r.status===403){const d=await r.json().catch(()=>({}));bannedScreen(d.user)}else if(r.status===401){authTok=null;loginScreen('Ta session a expiré, reconnecte-toi.')}}catch(e){}}
+async function pushSave(keep){if(!authTok||window.wcStand)return;if(keep){if(svOk&&Date.now()-svChk>90000)return}else if(svOk&&Date.now()-svChk>20000){if(svBusy)return;svBusy=true;let ok=false;try{ok=await svCheck()}finally{svBusy=false}if(!ok)return}let s=null;try{save();s=localStorage.getItem(KEY)}catch(e){}if(!s||s===lastPushed)return;
+ try{const r=await fetch('/api/save',{method:'POST',headers:authHdr(),body:s,keepalive:!!keep&&s.length<60000});if(r.ok){lastPushed=s;if(!svOk){svOk=true;svChk=Date.now()}}else if(r.status===403){const d=await r.json().catch(()=>({}));bannedScreen(d.user)}else if(r.status===401){authTok=null;loginScreen('Ta session a expiré, reconnecte-toi.')}}catch(e){}}
 async function authLogout(){await pushOff();try{if(authTok)await fetch('/api/logout',{method:'POST',headers:authHdr()})}catch(e){}authTok=null;try{localStorage.removeItem('wc-auth')}catch(e){}try{google.accounts.id.disableAutoSelect()}catch(e){}loginScreen()}
 async function authBoot(){if(!AUTH_ON)return;try{authTok=localStorage.getItem('wc-auth')}catch(e){}
  if(!authTok){loginScreen();}else{authGate('<p class="muted" style="margin-top:14px">Connexion…</p>');
   try{const r=await fetch('/api/me',{headers:authHdr()});const d=await r.json().catch(()=>({}));if(r.status===403)bannedScreen(d.user);else if(r.ok)applyServer(d.user,d.save);else{authTok=null;try{localStorage.removeItem('wc-auth')}catch(e){}loginScreen()}}catch(e){loginScreen('Serveur injoignable, réessaie dans un instant.')}}
- setInterval(()=>pushSave(),30000);addEventListener('visibilitychange',()=>{if(document.hidden)pushSave(true)});addEventListener('pagehide',()=>pushSave(true))}
+ setInterval(()=>pushSave(),30000);addEventListener('visibilitychange',()=>{if(document.hidden)pushSave(true)});addEventListener('pagehide',()=>pushSave(true));
+ // au réveil d'un onglet ou d'un téléphone, on vérifie d'abord qui a la main
+ addEventListener('visibilitychange',()=>{if(!document.hidden&&svOk&&Date.now()-svChk>30000)svCheck()})}
 window.authLogout=authLogout;window.authLogin=authLogin;window.pushSave=pushSave;
 authBoot();
 $('#brand').style.cursor='pointer';$('#brand').title='Retour à la carte';$('#brand').onclick=()=>{closePanel();try{closePop()}catch(e){}const dr=$('#drawer');if(dr&&!dr.hidden)dr.hidden=true;$('#modal').hidden=true;$('#logopick').hidden=true};
@@ -1022,7 +1033,7 @@ const MKB={petrole:{n:'Pétrole',ic:'oil',p:9,d:'Carburant des tanks, navires et
 const MODES={pied:{n:'À pied',ic:'helmet',v:5,cap:0},tank:{n:'Blindés',ic:'tank',v:50,cap:5,fuel:1},bateau:{n:'Navires',ic:'ship',v:40,cap:100,fuel:2},avion:{n:'Avions',ic:'plane',v:850,cap:20,fuel:3}};
 const SPEEDS=[60,600,3600];
 const CQMAX=3,CMAX=3,SPYC=2000;let srvOff=0;const sNow=()=>Date.now()+(Math.abs(srvOff)>120000?srvOff:0);const cqD=()=>Math.floor((sNow()+36e5)/864e5),cqNext=()=>24-((sNow()+36e5)%864e5)/36e5;const cqToday=()=>state.fac&&state.fac.cqDay===cqD()?(state.fac.cqN||0):0;
-const cqHelp=m=>{const B=battleAtAny(m.to);return B?B.a0!=='P':!!m.side};const cqPend=()=>{const T=new Set(),lim=state.t-.5;for(const m of state.mv||[])if(m.t1>lim&&m.own==='P'&&!m.remote&&m.kind==='attack'&&!cqHelp(m)&&state.owner[m.to]!=='P')T.add(m.to);for(const B of (state.battles||[]))if(B.t1>lim&&B.a0==='P'&&!B.remote&&!B.reb)T.add(B.z);return T};const cqUsed=()=>cqToday()+cqPend().size;
+const dayAt=t=>Math.floor((sNow()-Math.max(0,state.t-t)*36e5/(state.speed||1)+36e5)/864e5),cdOf=o=>o.cd!=null?o.cd:dayAt(o.t0);const cqHelp=m=>{const B=battleAtAny(m.to);return B?B.a0!=='P':!!m.side};const cqPend=()=>{const T=new Set(),lim=state.t-.5;for(const m of state.mv||[])if(m.t1>lim&&m.own==='P'&&!m.remote&&m.kind==='attack'&&!cqHelp(m)&&state.owner[m.to]!=='P'&&cdOf(m)>=cqD())T.add(m.to);for(const B of (state.battles||[]))if(B.t1>lim&&B.a0==='P'&&!B.remote&&!B.reb&&cdOf(B)>=cqD())T.add(B.z);return T};const cqUsed=()=>cqToday()+cqPend().size;
 const OPEN=['FRA','ESP','ITA'].concat(...window.WC_WAVES.filter(w=>Date.now()>=w.at).map(w=>w.c));const OPENN={FRA:'France',ESP:'Espagne',ITA:'Italie',CHE:'Suisse',BEL:'Belgique',LUX:'Luxembourg',PRT:'Portugal',TUN:'Tunisie',DEU:'Allemagne',GBR:'Royaume-Uni',NLD:'Pays-Bas'};
 const isOpen=i=>OPEN.includes(Z[i].c);
 const BOTS0=[
@@ -1239,7 +1250,7 @@ $('#nav').onclick=e=>{const b=e.target.closest('button');if(!b)return;const v=b.
 $('#pclose').onclick=()=>closePanel();
 $('#bpop').onclick=e=>{const b=e.target.closest('[data-pz]');if(!b)return;if(b.dataset.pz==='x'){closePop();return}const i=bpopZ;closePop();selectZone(i,null)};
 let view=null,chatTab='monde',diplo=null,attackCfg=null,unread=0;let mpMk={list:[],ref:{},hist:{}},mpMkBusy=false;let mpDm={},mpDmAfter=0,mpDmWith=null,mpDmFirst=true;
-function openView(v){if(v==='app'){appModal();return}if(v==='shop'){toast(`${I('lock')} La boutique est fermée pour le moment. Elle ouvrira plus tard.`);return}facMsg='';view=v;$('#panel').hidden=false;document.body.classList.add('pan','full');$('#pclose').innerHTML=I('x')+'<span class="pclose-t">Carte</span>';$('#pclose').style.padding='0 12px';$('#pclose').style.gap='6px';$('#pclose').style.display='inline-flex';$('#pclose').style.alignItems='center';{const EG=['res','eco'],PG=['faction','gov','diplo','nation'];document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v||(b.dataset.v==='eco'&&EG.includes(v))||(b.dataset.v==='market'&&v==='swap')||(b.dataset.v==='faction'&&PG.includes(v))))}if(v==='chat'){unread=0}render(true)}
+function openView(v){if(v==='app'){appModal();return}if(v==='shop'){toast(`${I('lock')} La boutique est fermée pour le moment. Elle ouvrira plus tard.`);return}facMsg='';view=v;if(v==='press'||v==='rank')dqHit(v,1);$('#panel').hidden=false;document.body.classList.add('pan','full');$('#pclose').innerHTML=I('x')+'<span class="pclose-t">Carte</span>';$('#pclose').style.padding='0 12px';$('#pclose').style.gap='6px';$('#pclose').style.display='inline-flex';$('#pclose').style.alignItems='center';{const EG=['res','eco'],PG=['faction','gov','diplo','nation'];document.querySelectorAll('#nav button').forEach(b=>b.classList.toggle('on',b.dataset.v===v||(b.dataset.v==='eco'&&EG.includes(v))||(b.dataset.v==='market'&&v==='swap')||(b.dataset.v==='faction'&&PG.includes(v))))}if(v==='chat'){unread=0}render(true)}
 function closePanel(){view=null;$('#panel').hidden=true;document.body.classList.remove('pan','full');document.querySelectorAll('#nav button').forEach(b=>b.classList.remove('on'));sel=null;dirty=true;attackCfg=null}
 function selectZone(i,cj){sel=i;selCity=cj;attackCfg=null;dirty=true;view='zone';$('#panel').hidden=false;document.body.classList.remove('full');document.body.classList.add('pan');$('#pclose').innerHTML=I('x');$('#pclose').style.padding='';document.querySelectorAll('#nav button').forEach(b=>b.classList.remove('on'));render(true);if(tr.k<fitK*3)flyTo(i)}
 
@@ -1488,7 +1499,7 @@ function joinBattle(B,m){const side=m.side||((m.own===B.d0||allied(m.own,B.d0))&
  if(m.own==='P'){const xp=helpXP(m.s);gainXP(xp);toast(`${I('swords')} Tes ${m.s} soldats rejoignent la bataille de <b>${esc(cityOf(B.z)||Z[B.z].n)}</b> côté ${side==='att'?'attaque':'défense'} · <b>+${xp} XP</b>.`,'good')}
  else if(B.a0==='P'||B.d0==='P')toast(`${I('swords')} <b>${esc(ownerName(m.own))}</b> envoie ${m.s} soldats dans la bataille de ${esc(cityOf(B.z)||Z[B.z].n)} (côté ${side==='att'?'attaque':'défense'}).`,(side==='att')===(B.a0==='P')?'good':'bad');dirty=true}
 function startBattle(m){const i=m.to,o=state.owner[i]||null;state.battles=state.battles||[];
- const B={id:bUid(),z:i,t0:state.t,t1:state.t+BMAX*TF,a0:m.own,d0:o,att:[unitOf(m)],def:[{own:o,s:o?(state.gar[i]||0):militia(i),gar:true,a:0,tk:0,bt:0,av:0}],acc:0};B.def[0].s0=B.def[0].s;state.battles.push(B);
+ const B={id:bUid(),z:i,cd:cdOf(m),t0:state.t,t1:state.t+BMAX*TF,a0:m.own,d0:o,att:[unitOf(m)],def:[{own:o,s:o?(state.gar[i]||0):militia(i),gar:true,a:0,tk:0,bt:0,av:0}],acc:0};B.def[0].s0=B.def[0].s;state.battles.push(B);
  const nm=cityOf(i)||Z[i].n;
  if(m.own==='P'&&!m.reb)toast(`${I('swords')} Tes troupes sont arrivées : la <b>bataille de ${esc(nm)}</b> commence (5 h maximum). Tes alliés peuvent venir t’aider sur place.`,'good');
  if(o==='P'){toast(`${I('swords')} <b>Bataille à ${esc(nm)} !</b> ${esc(ownerName(m.own))} attaque. Envoie des renforts sur place : la bataille dure jusqu’à 5 h.`,'bad')}
@@ -1509,13 +1520,13 @@ function endBattle0(B){state.battles.splice(state.battles.indexOf(B),1);const i=
  state.reports=state.reports||[];state.reports.unshift(rep);state.reports.length=Math.min(state.reports.length,15);
  const o=state.owner[i];
  if(win==='att'){let capt=true;
-  if(B.a0==='P'&&!B.reb){if(!state.fac){toast('Victoire, mais il faut une faction pour conquérir un territoire. Tes troupes rentrent.','bad');capt=false}else if(cqToday()>=CQMAX){toast(`Victoire à ${esc(nm)}, mais ta faction a déjà pris ${CQMAX} territoires aujourd’hui : les troupes rentrent.`,'bad');capt=false}}
+  if(B.a0==='P'&&!B.reb){if(!state.fac){toast('Victoire, mais il faut une faction pour conquérir un territoire. Tes troupes rentrent.','bad');capt=false}else if(cdOf(B)>=cqD()&&cqToday()>=CQMAX){toast(`Victoire à ${esc(nm)}, mais ta faction a déjà pris ${CQMAX} territoires aujourd’hui : les troupes rentrent.`,'bad');capt=false}}
   if(!capt){B.att.forEach(u=>homeUnit(u,i,1));dirty=true;return}
   let g=0;for(const u of B.att){g+=u.s;if(u.own==='P'&&B.a0==='P'){state.res.armes+=Math.round(u.a);state.res.tank+=Math.round(u.tk);state.res.bateau+=Math.round(u.bt||0);state.res.avion+=Math.round(u.av||0)}}
   for(const u of B.def)if(!u.gar)homeUnit(u,i,.4);
   state.owner[i]=B.a0;state.gar[i]=Math.max(1,Math.round(g));delete state.bld[i];
   if(B.reb)rebWin(B,i,nm);
-  else if(B.a0==='P'){{const b=bot(B.d0);if(b){const L=Math.round(Math.min(5000,(b.money||0)*.1));if(L>0){b.money-=L;state.money+=L;toast(`Pillage : tes troupes rapportent <b>${fmt(L)} $</b>.`,'good')}}}if(state.fac.cqDay!==cqD()){state.fac.cqDay=cqD();state.fac.cqN=0}state.fac.cqN++;state.fac.lastCq=day();state.obj.conq=true;gainXP(150);toast(`${I('flag')} <b>Victoire à ${esc(nm)} !</b> La zone est à toi. Rapport de bataille dans la page de la zone.`,'good');news(`${state.fac.n} s’empare de ${nm}`,`Après la bataille, ${state.fac.n} prend le contrôle de ${nm}.`);if(B.d0&&B.d0!=='P')state.rel[B.d0]='guerre'}
+  else if(B.a0==='P'){{const b=bot(B.d0);if(b){const L=Math.round(Math.min(5000,(b.money||0)*.1));if(L>0){b.money-=L;state.money+=L;toast(`Pillage : tes troupes rapportent <b>${fmt(L)} $</b>.`,'good')}}}if(cdOf(B)>=cqD()){if(state.fac.cqDay!==cqD()){state.fac.cqDay=cqD();state.fac.cqN=0}state.fac.cqN++}state.fac.lastCq=day();state.obj.conq=true;gainXP(150);toast(`${I('flag')} <b>Victoire à ${esc(nm)} !</b> La zone est à toi. Rapport de bataille dans la page de la zone.`,'good');news(`${state.fac.n} s’empare de ${nm}`,`Après la bataille, ${state.fac.n} prend le contrôle de ${nm}.`);if(B.d0&&B.d0!=='P')state.rel[B.d0]='guerre'}
   else{if(seeBattle(B))news(`${ownerName(B.a0)} prend ${nm}`,`${B.d0?ownerName(B.d0)+' n’a':'Les paysans n’ont'} pas tenu.`);if(B.d0==='P'){toast(`<b>${esc(nm)} est tombée</b> aux mains de ${esc(ownerName(B.a0))}.`,'bad');{const L=Math.floor(state.money*(state.home===i?.3:.1));if(L>0){state.money-=L;toast(`Pillage : l’ennemi t’a volé <b>${fmt(L)} $</b> en poche. L’argent à la banque est à l’abri.`,'bad')}}if(state.home===i&&state.citizen==null){state.citizen=B.a0;toast('Ta ville est occupée : tu deviens citoyen. Reprends-la ou déménage !','bad')}}}
   if(B.d0&&!Object.keys(state.owner).some(k=>state.owner[k]===B.d0)&&(B.d0!=='P'||state.fac))fallFac(B.d0,B.a0,i);
  }else{
@@ -1742,7 +1753,7 @@ function step(dh){state.t+=dh;if(state.mv.some(m=>m.kind==='scout'))state.mv=sta
  if(state.mv.length)dirty=true}
 function catchUp(h){const RK=['money','wheat','oil','iron'];const b0={};for(const k of RK)b0[k]=state[k]||0;let r=h;while(r>0){const d=Math.min(r,.5);step(d);r-=d}let gm=0;for(const k of RK){const g=(state[k]||0)-b0[k];if(g>0){state[k]-=g/2;if(k==='money')gm=g/2}}setTimeout(()=>toast(`${I('clock')} Pendant ton absence, tes zones ont produit à moitié de leur rythme${gm>=1?` : <b>+${fmt(Math.round(gm))} $</b>`:''}.`),900)}
 let lastReal=Date.now();
-function tick(){const now=Date.now();lastTickPerf=performance.now();const dh=Math.min(72,Math.max(0,now-lastReal)/1000*state.speed/3600);lastReal=now;if(dh>.2)catchUp(dh);else if(dh>0)step(dh);state.lastReal=Date.now();checkObj();evTick();renderWar();modCheck();govTick();tripTick();if(state.tuto!=null&&!state.tutoDone&&$('#modal').hidden!==undefined)coach();hud();liveUpdate();if(bpopZ!=null&&!$('#bpop').matches(':hover')&&performance.now()-(window._pt||0)>1000){window._pt=performance.now();renderPop()}}
+function tick(){if(window.wcStand)return;const now=Date.now();lastTickPerf=performance.now();const dh=Math.min(72,Math.max(0,now-lastReal)/1000*state.speed/3600);lastReal=now;if(dh>.2)catchUp(dh);else if(dh>0)step(dh);state.lastReal=Date.now();checkObj();evTick();renderWar();modCheck();govTick();tripTick();if(state.tuto!=null&&!state.tutoDone&&$('#modal').hidden!==undefined)coach();hud();liveUpdate();if(bpopZ!=null&&!$('#bpop').matches(':hover')&&performance.now()-(window._pt||0)>1000){window._pt=performance.now();renderPop()}}
 
 /* ---------- objectives / tutorial ---------- */
 const OBJ=[
@@ -1768,8 +1779,14 @@ const DQ={
  mkt:{ic:'cart',t:()=>'Achète ou vends quelque chose à un joueur',go:'market',m:300,x:30,ok:()=>true,n:()=>1},
  swap:{ic:'hand',t:()=>'Propose un échange ou un cadeau à un joueur',go:'swap',m:300,x:30,ok:()=>Object.keys(mpPlayers).length>1,n:()=>1},
  atk:{ic:'swords',t:()=>'Lance une attaque ou aide une bataille',m:500,x:60,ok:()=>!!state.fac&&armySize()>=20,n:()=>1},
- chat:{ic:'chat',t:()=>'Écris un message dans le chat',go:'chat',m:150,x:20,ok:()=>true,n:()=>1}};
-const DQC={m:500,g:10};
+ chat:{ic:'chat',t:()=>'Écris un message dans le chat',go:'chat',m:150,x:20,e:1,ok:()=>true,n:()=>1},
+ press:{ic:'news',t:()=>'Lis la presse',go:'press',m:100,x:15,e:1,ok:()=>true,n:()=>1},
+ rank:{ic:'trophy',t:()=>'Regarde le classement',go:'rank',m:100,x:15,e:1,ok:()=>true,n:()=>1},
+ bank:{ic:'lock',t:n=>`Dépose ${n} $ à la banque`,go:'eco',m:150,x:20,e:1,ok:()=>state.money>=200,n:()=>200}};
+const DQN=6;
+// 6 quêtes : 2 très faciles au maximum, sauf s'il en manque
+function dqPick(D,have){const L=Object.keys(DQ).filter(k=>!have.includes(k)&&DQ[k].ok()).sort((a,b)=>dHash(mpMe+D+a)-dHash(mpMe+D+b)),R=have.slice();for(const k of L)if(R.length<DQN&&(!DQ[k].e||R.filter(x=>DQ[x]&&DQ[x].e).length<2))R.push(k);for(const k of L)if(R.length<DQN&&!R.includes(k))R.push(k);return R.slice(have.length).map(k=>({k,n:DQ[k].n(),p:0,c:0}))}
+const DQC={m:1000,g:15};
 const rwTxt=o=>[o.m&&`${o.m.toLocaleString('fr-FR')} $`,o.g&&`${o.g} or`,o.s&&`${o.s} soldats`,o.a&&`${o.a} armes`].filter(Boolean).join(' + ');
 const rwIc=o=>o.s?'helmet':o.a?'rifle':o.g&&!o.m?'gold':'coin';
 function rwGive(o){state.money+=o.m||0;state.gold+=o.g||0;state.res.s+=o.s||0;state.res.armes+=o.a||0}
@@ -1777,10 +1794,10 @@ const dHash=t=>{let h=2166136261;for(const c of t)h=Math.imul(h^c.charCodeAt(0),
 const dayOn=()=>MP&&mpGot&&state&&state.home!=null&&!$('#trn')&&!pickOn;
 const dlReady=()=>dayOn()&&(!state.dl||state.dl.d<cqD());
 const dlNum=()=>{const L=state.dl;return !L?1:L.d>=cqD()?L.n:L.d===cqD()-1?L.n+1:1};
-function dqLoad(){if(!dayOn())return null;const D=cqD();if(state.dq&&state.dq.d>=D)return state.dq;
+function dqLoad(){if(!dayOn())return null;const D=cqD();if(state.dq&&state.dq.d>=D){if(state.dq.q.length<DQN&&state.dq.v!==2){state.dq.v=2;state.dq.q.push(...dqPick(D,state.dq.q.map(q=>q.k)));}return state.dq}
  // quêtes finies hier mais pas récupérées : on les donne quand même
  if(state.dq){let m=0;for(const q of state.dq.q)if(q.p>=q.n&&!q.c&&DQ[q.k]){m+=DQ[q.k].m;gainXP(DQ[q.k].x)}if(m){state.money+=m;toast(`${I('gift')} Tes quêtes finies hier te rapportent <b>${m.toLocaleString('fr-FR')} $</b>.`,'good')}}
- const L=Object.keys(DQ).filter(k=>DQ[k].ok()).sort((a,b)=>dHash(mpMe+D+a)-dHash(mpMe+D+b)).slice(0,3);state.dq={d:D,q:L.map(k=>({k,n:DQ[k].n(),p:0,c:0})),ch:0};return state.dq}
+ state.dq={d:D,v:2,q:dqPick(D,[]),ch:0};return state.dq}
 function dqHit(k,n){try{const D=dqLoad();if(!D)return;const q=D.q.find(q=>q.k===k);if(!q||q.p>=q.n)return;q.p=Math.min(q.n,q.p+n);if(q.p>=q.n){toast(`${I('star','color:#ffd23f')} Quête du jour finie : <b>${DQ[k].t(q.n)}</b>. Va chercher ta récompense !`,'good','day')}dayBtn()}catch(e){}}
 const dqGot=()=>{const D=state.dq;return !!D&&(D.q.some(q=>q.p>=q.n&&!q.c)||(D.q.every(q=>q.c)&&!D.ch))};
 function dayBtn(){let b=$('#dayb');if(!dayOn()){if(b)b.hidden=true;return}const D=dqLoad();if(!b){b=document.createElement('button');b.id='dayb';b.title='Quêtes du jour';b.setAttribute('aria-label','Quêtes du jour');b.onclick=()=>dayModal();document.body.appendChild(b)}b.hidden=false;const n=D.q.filter(q=>q.p>=q.n).length,dot=dlReady()||dqGot(),h=I('gift')+`<i class="objn">${n}/${D.q.length}</i>`+(dot?'<i class="objdot"></i>':'');if(b._h!==h){b._h=h;b.innerHTML=h;b.classList.toggle('hot',dot)}}
@@ -1790,11 +1807,11 @@ function dayModal(){const D=dqLoad();if(!D)return;const rd=dlReady(),n=dlNum(),a
  <button class="btn wide ${rd?'pri':''}" data-day="login" ${rd?'':'disabled'}>${rd?`Récupérer ${rwTxt(DLR[at])}`:`Reçu ! Prochain cadeau dans ${fmtH(cqNext())}`}</button>
  <h2 class="dq2">Quêtes du jour</h2>
  <div class="dqs">${D.q.map((q,j)=>{const T=DQ[q.k],ok=q.p>=q.n;return `<div class="dqr ${q.c?'done':''}">${I(T.ic)}<div class="grow"><b>${T.t(q.n)}</b><small>${T.m} $ + ${T.x} XP</small>${q.c?'':`<div class="prog"><i style="width:${q.p/q.n*100}%"></i></div>`}</div>${q.c?`<span class="tag">Reçu</span>`:ok?`<button class="btn sm pri" data-day="q${j}">Récupérer</button>`:T.go?`<button class="btn sm" data-day="g${j}">${q.n>1?`${fmt(q.p)}/${q.n}`:'Y aller'}</button>`:`<span class="tag">${q.p}/${q.n}</span>`}</div>`}).join('')}
- <div class="dqr chest ${D.ch?'done':''}">${I('trophy')}<div class="grow"><b>Finis les 3 quêtes</b><small>${rwTxt(DQC)}</small></div>${D.ch?'<span class="tag">Reçu</span>':`<button class="btn sm ${all?'pri':''}" data-day="chest" ${all?'':'disabled'}>Récupérer</button>`}</div></div>
+ <div class="dqr chest ${D.ch?'done':''}">${I('trophy')}<div class="grow"><b>Finis les ${D.q.length} quêtes</b><small>${rwTxt(DQC)}</small></div>${D.ch?'<span class="tag">Reçu</span>':`<button class="btn sm ${all?'pri':''}" data-day="chest" ${all?'':'disabled'}>Récupérer</button>`}</div></div>
  <div class="muted" style="margin:8px 0 14px">Nouvelles quêtes dans ${fmtH(cqNext())}.</div><button class="btn wide" data-day="x">Fermer</button></div>`}
 document.addEventListener('click',e=>{const b=e.target.closest('[data-day]');if(!b||b.disabled)return;const x=b.dataset.day,D=dqLoad(),close=()=>{$('#modal').hidden=true;$('#mbox').innerHTML=''};if(x==='x'||!D){close();return}
  if(x==='login'){if(!dlReady())return;const n=dlNum(),o=DLR[(n-1)%7];state.dl={d:cqD(),n};rwGive(o);sfx('coin');toast(`${I('gift')} Bonus du jour : <b>${rwTxt(o)}</b>.`,'good','day')}
- else if(x==='chest'){if(D.ch||!D.q.every(q=>q.c))return;D.ch=1;rwGive(DQC);sfx('coin');toast(`${I('trophy')} Les 3 quêtes du jour sont finies : <b>${rwTxt(DQC)}</b>.`,'good','day')}
+ else if(x==='chest'){if(D.ch||!D.q.every(q=>q.c))return;D.ch=1;rwGive(DQC);sfx('coin');toast(`${I('trophy')} Toutes les quêtes du jour sont finies : <b>${rwTxt(DQC)}</b>.`,'good','day')}
  else{const q=D.q[+x.slice(1)],T=q&&DQ[q.k];if(!q)return;if(x[0]==='g'){close();if(T.go==='home')selectZone(state.home);else openView(T.go);return}if(q.c||q.p<q.n)return;q.c=1;state.money+=T.m;gainXP(T.x);sfx('coin')}
  hud();pushSave();dayBtn();dayModal()});
 let dayAuto=0;setInterval(()=>{try{dayBtn();if(dayAuto===cqD()||!dlReady()||view||document.hidden||performance.now()<6000||(state.tuto!=null&&!state.tutoDone))return;
@@ -3009,7 +3026,7 @@ $('#pbody').addEventListener('click',e=>{if(e.target.closest('[data-refl]')){sta
  if(d.up){uprise(sel,d.up);lastHTML='';render();return}
  if(d.trcancel!==undefined){const t=state.train[+d.trcancel];if(t){const c=t.c??Math.round(t.n*25*(law('conscr')?.7:1));state.train.splice(+d.trcancel,1);state.money+=c;sfx('ok');toast(`Formation annulée : <b>${fmt(c)} $</b> remboursés.`,'good');hud()}lastHTML='';render();return}
  if(d.bk){const v=Math.floor(+($('#bk-n')?.value||0));state.bank=state.bank||0;let n=0;
-  if(d.bk==='in'||d.bk==='allin'){n=d.bk==='allin'?Math.floor(state.money):Math.min(v,Math.floor(state.money));if(n>0){state.money-=n;state.bank+=n;toast(`${fmt(n)} $ déposés à la banque.`,'good')}}
+  if(d.bk==='in'||d.bk==='allin'){n=d.bk==='allin'?Math.floor(state.money):Math.min(v,Math.floor(state.money));if(n>0){state.money-=n;state.bank+=n;dqHit('bank',n);toast(`${fmt(n)} $ déposés à la banque.`,'good')}}
   else{n=d.bk==='allout'?Math.floor(state.bank):Math.min(v,Math.floor(state.bank));if(n>0){state.bank-=n;state.money+=n;toast(`${fmt(n)} $ retirés de la banque.`,'good')}}
   sfx(n>0?'coin':'err');hud();lastHTML='';render();return}
  if(d.reb){rebel(d.reb);lastHTML='';render();return}
@@ -3136,7 +3153,7 @@ $('#pbody').addEventListener('click',e=>{if(e.target.closest('[data-refl]')){sta
  if(a==='buyspy'){if(gate())return;if(state.money<SPYC){toast('Pas assez d\u2019argent.','bad');return}state.money-=SPYC;state.res.spy++;toast('Espion recruté. Envoie-le depuis une zone ennemie sur la carte.','good');render()}
  if(a==='hide'){state.hideBld=!state.hideBld;toast(state.hideBld?'Tes bâtiments sont maintenant cachés aux autres factions (sauf espions).':'Tes bâtiments sont visibles par ceux qui viennent sur place.');render()}
  if(a==='launch'){const i=sel,o=state.owner[i];const Bn=battleAtAny(i);const defSide=Bn&&(attackCfg.side?attackCfg.side==='def':(o==='P'||allied('P',Bn.d0)));$('#modal').hidden=false;$('#mbox').innerHTML=`<div class="mcont"><h2>${Bn?(defSide?'Envoyer des renforts ?':'Rejoindre la bataille ?'):'Lancer l\u2019attaque ?'}</h2><p>Tu es sur le point d\u2019envoyer <b>${attackCfg.s} soldats</b> (${MODES[attackCfg.mode].n.toLowerCase()}) contre <b>${esc(cityOf(i)||Z[i].n)}</b>${o?` , territoire de <b>${esc(ownerName(o))}</b>`:''}.</p>${Bn?`<div class="info">Une bataille est en cours : tes troupes la rejoindront côté <b>${defSide?'défense':'attaque'}</b> si elles arrivent avant la fin (${fmtH(Bn.t1-state.t)} max).</div>`:''}${!defSide&&o&&o!=='P'&&state.rel[o]==='allie'?'<div class="warn">C\u2019est un allié : l\u2019attaque rompra l\u2019alliance.</div>':''}<p class="muted">Tu pourras encore rappeler tes troupes tant qu\u2019elles ne sont pas arrivées.</p><div class="btns" style="justify-content:space-between;margin-top:14px"><button class="btn" id="atkno">Annuler</button><button class="btn red" id="atkyes">${I('swords')} Oui, attaquer</button></div></div>`;
-  $('#atkno').onclick=()=>{$('#modal').hidden=true};$('#atkyes').onclick=()=>{$('#modal').hidden=true;if(!defSide&&o&&o!=='P'&&state.rel[o]==='allie')state.rel[o]='neutre';const n0=state.mv.length;launch(i,attackCfg.mode,attackCfg.s,attackCfg.arm,0);if(state.mv.length>n0)dqHit('atk',1)}}
+  $('#atkno').onclick=()=>{$('#modal').hidden=true};$('#atkyes').onclick=()=>{$('#modal').hidden=true;if(!defSide&&o&&o!=='P'&&state.rel[o]==='allie')state.rel[o]='neutre';const n0=state.mv.length;launch(i,attackCfg.mode,attackCfg.s,attackCfg.arm,0);if(state.mv.length>n0){state.mv[state.mv.length-1].cd=cqD();dqHit('atk',1)}}}
  if(a==='eschome'){escHome();toast('Tes soldats et tes avions sont rentrés à la base.','good');lastHTML='';render();return}
  if(a==='missile'){const z=sel;tipOnce('missile',()=>strike(z,false))}
  if(a==='nuke'){if(!(state.tips||{}).nuke){tipOnce('nuke');return}if(t.dataset.ok){strike(sel,true)}else{t.dataset.ok=1;t.innerHTML=`${I('rad')} Confirmer la frappe`;}}
@@ -3178,12 +3195,12 @@ $('#pbody').addEventListener('click',e=>{const c=e.target.closest('#fac-c button
 const KEY='worldclaim-proto-v6';
 function save(){try{state.lastReal=Date.now();if(!window.__wcReset)localStorage.setItem(KEY,JSON.stringify(state))}catch(e){}}
 setInterval(save,5000);addEventListener('visibilitychange',()=>{if(document.hidden)save()});
-function loadState(){let s=null;try{s=JSON.parse(localStorage.getItem(KEY)||'null')}catch(e){}
+function loadState(){let s=null;try{window.__boot=localStorage.getItem(KEY);s=JSON.parse(window.__boot||'null')}catch(e){}
  const hot=window.claude?.hot?.data;if(hot&&hot.v===1)s=hot;if(s&&s.rid!=='r11')s=null;
  if(s&&s.v===1){const topUp=!s.sb1;state=Object.assign(fresh(),s);if(topUp){state.sb1=1;state.money+=0;setTimeout(()=>toast(`${I('coin')} Bonus de départ : <b>+4 000 $</b> pour construire tes premiers bâtiments.`,'good'),1200)}for(const k of MK){if(state.mk[k]==null)state.mk[k]=1;if(state.mkTr[k]==null)state.mkTr[k]=0}if(state.iron==null)state.iron=0;state.mkH=state.mkH||{};state.wpH=state.wpH||[];const away=(Date.now()-(s.lastReal||Date.now()))/1000*state.speed/3600;const h=Math.min(away,72);const dAway=(Date.now()-(s.lastReal||Date.now()))/864e5;if(dAway>30){const f=Math.pow(.95,dAway-30);for(const z of Object.keys(state.owner))if(state.owner[z]==='P'){state.gar[z]=Math.max(1,Math.round((state.gar[z]||0)*f));const bl=state.bld[z];if(bl&&bl.fort)bl.fort=Math.max(0,bl.fort-Math.floor((dAway-30)/10))}setTimeout(()=>toast(`Tu étais absent depuis ${Math.round(dAway)} jours : tes garnisons et fortifications se sont affaiblies.`,'bad'),1200)}
   if(h>.2)catchUp(h);
   return}
- state=fresh();state.rid='r11';if(!MP){seedBots();
+ state=fresh();state.rid='r11';state.born=Date.now();if(!MP){seedBots();
  for(let j=0;j<12;j++){chat('monde',pick(NICKS),pick(CH_W));if(j%5===2)recruitMsg()}}unread=0}
 window.claude?.hot?.snapshot?.(()=>state);
 
@@ -3743,7 +3760,7 @@ async function boot(){
  const buf=new Uint8Array(got);let o=0;for(const c of chunks){buf.set(c,o);o+=c.length}
  W=JSON.parse(new TextDecoder().decode(buf));Z=W.zones;C=W.cities;Z.forEach(z=>{z.cx=z.x;z.cy=z.y;if(z.ci>=0){z.x=C[z.ci][1];z.y=C[z.ci][2]}});CN=C.map(c=>norm(c[0]));Z.forEach((z,i)=>{if(!z.n)z.n=ctry(z)||"Région"});ZN=Z.map(z=>norm(z.n));
  $('#ltxt').textContent='Préparation des frontières…';await new Promise(r=>setTimeout(r,20));
- buildMap();loadState();purgeLocked();applyA11y();resize();
+ buildMap();loadState();state.ps=state.sid||'';state.sid=SID;purgeLocked();applyA11y();resize();
  d3.select(cv).call(zoom.transform,state.home!=null?fitT():fitT());
  $('#loading').remove();hud();renderObj();requestAnimationFrame(loop);
  if(state.home!=null)setTimeout(()=>flyTo(state.home),300);else setTimeout(()=>d3.select(cv).transition().duration(900).call(zoom.transform,fitT()),400);
