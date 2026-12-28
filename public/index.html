@@ -814,7 +814,7 @@ document.addEventListener('click',e=>{if(!e.target.closest('#reset-game'))return
 document.addEventListener('click',e=>{if(!e.target.closest('#logopick')&&!e.target.closest('#brand'))$('#logopick').hidden=true});
 setLogo(logoK);
 /* ---------- mise à jour du jeu pour les joueurs déjà connectés ---------- */
-const WCVER='bedb1737fd';let verNew=false,verHid=0;
+const WCVER='e43f3353cf';let verNew=false,verHid=0;
 async function verReload(){try{await Promise.race([pushSave(),new Promise(r=>setTimeout(r,2500))])}catch(e){}location.reload()}
 async function verCheck(){if(verNew||!/^https?:$/.test(location.protocol))return;try{const r=await fetch('/version.json',{cache:'no-store'});if(!r.ok)return;const d=await r.json();if(!d.v||d.v===WCVER)return;
  try{if(sessionStorage.getItem('wc-ver')===d.v)return}catch(e){}verNew=d.v;const b=document.createElement('div');b.id='verb';b.setAttribute('role','status');b.innerHTML='<span><b>Nouvelle version du jeu</b><small>Ta partie est sauvegardée.</small></span><button class="btn pri" id="ver-go">Mettre à jour</button>';document.body.appendChild(b);$('#ver-go').onclick=e=>{e.target.disabled=true;verGo()}}catch(e){}}
@@ -1496,7 +1496,7 @@ function resolve(m){const i=m.to;const o=state.owner[i];
  {const B=battleAt(i);if(B){joinBattle(B,m);return}}
  if(MP&&m.own==='P'&&!m.side&&o!=='P'&&m.kind==='attack'&&!m.reb){const R=battleAtAny(i);if(R&&R.remote){const sd=sideFor(R);if(!sd){retreat(m,m.s);lateMsg(R,m.s,null);return}m.side=sd;lateMsg(R,m.s,sd)}}
  if(MP&&m.own==='P'&&m.side){const R0=battleAtAny(i),R=R0&&R0.remote?R0:null;if(R){const mm=/^rb(.+)_(\d+)$/.exec(R.id);const pw=(m.s+(m.a||0))*(m.um||1)+(m.tk||0)*10+(m.av||0)*8;fetch('/api/battle/help',{method:'POST',headers:authHdr(),body:JSON.stringify({owner:mm[1],bid:+mm[2],side:m.side,s:Math.round(pw)})}).then(r=>r.json().then(d=>{if(r.ok){const xp=hlpAdd(R,m,mm);toast(`${I('swords')} Tes ${m.s} soldats rejoignent la bataille de <b>${esc(cityOf(i)||Z[i].n)}</b> côté ${m.side==='att'?'attaque':'défense'}${xp?` · <b>+${xp} XP</b>`:''}. Tu peux les retirer quand tu veux.`,'good',`z:${i}`)}else{state.res.s+=m.s;state.res.armes+=m.a||0;state.res.tank+=m.tk||0;state.res.avion+=m.av||0;toast(d.error||'Bataille terminée : tes soldats rentrent.')}})).catch(()=>{});R.att=R.att||[];R[m.side].push({own:'P',s:m.s,s0:m.s,a:0,tk:0,bt:0,av:0});return}}
- if(m.own==='P'&&m.side&&!battleAt(i)){state.res.s+=m.s;state.res.armes+=m.a;state.res.tank+=m.tk;state.res.bateau+=m.bt;state.res.avion+=m.av;toast(`La bataille de ${esc(cityOf(i)||Z[i].n)} est terminée avant ton arrivée : tes ${m.s} soldats rentrent.`,'',null);return}
+ if(m.own==='P'&&m.side&&!battleAt(i)){retreat(m,m.s);toast(`La bataille de <b>${esc(cityOf(i)||Z[i].n)}</b> est terminée avant ton arrivée : tes ${fmt(m.s)} soldats rentrent.`,'',null);dirty=true;return}
  if(m.own==='P'&&state.member&&!state.fac&&m.kind!=='support'){const cm=state.mv.find(x=>x.own===state.member&&x.to===i&&x.kind==='attack');if(cm){m.t1=cm.t1+.005;state.mv.push(m);return}
   if(state.owner[i]!=='P'){state.res.s+=m.s;state.res.armes+=m.a;state.res.tank+=m.tk;state.res.bateau+=m.bt;state.res.avion+=m.av;toast(`La bataille de ${esc(cityOf(i)||Z[i].n)} est déjà terminée : tes ${m.s} soldats rentrent.`,'',null);return}}
  if(m.kind==='support'){homeUnit(unitOf(m),i,1);return}
@@ -1539,7 +1539,7 @@ function startBattle(m){const i=m.to,o=state.owner[i]||null;state.battles=state.
  news(`Bataille de ${nm}`,`${ownerName(m.own)} attaque ${o?ownerName(o):'les paysans'} à ${nm} (${ctry(Z[i])}).`)}
 const sideS=L=>L.reduce((a,u)=>a+u.s,0);
 function sidePow(B,side){if(B.remote)return side==='att'?B.rA:B.rD;const f=1+.2*blv(B.z,'fort');return B[side].reduce((a,u)=>a+(side==='def'?(u.gar?u.s*(u.own?1.6:1.2):power(u))*f:power(u)),0)}
-function battleTick(){try{hlpTick()}catch(e){}for(const B of (state.battles||[]).slice()){if(B.remote)continue;let guard=0;while(B.tc==null?(B.tc=B.t0):0,B.tc+.25*TF<=Math.min(state.t,B.t1)&&guard++<40){B.tc+=.25*TF;const A=sidePow(B,'att'),D=sidePow(B,'def');
+function battleTick(){try{hlpTick();supTick()}catch(e){}for(const B of (state.battles||[]).slice()){if(B.remote)continue;let guard=0;while(B.tc==null?(B.tc=B.t0):0,B.tc+.25*TF<=Math.min(state.t,B.t1)&&guard++<40){B.tc+=.25*TF;const A=sidePow(B,'att'),D=sidePow(B,'def');
    const fa=Math.min(.45,.35*D/Math.max(A,1)*.25),fd=Math.min(.45,.35*A/Math.max(D,1)*.25);
    B.att.forEach(u=>{u.s*=1-fa;u.tk*=1-fa*.5;u.av*=1-fa*.4;u.a*=1-fa*.6});B.def.forEach(u=>{u.s*=1-fd;u.tk*=1-fd*.5;u.a*=1-fd*.6});
    if(sideS(B.att)<.5||sideS(B.def)<.5)break}
@@ -1659,9 +1659,15 @@ function hlpHTML(z){const G=hlpBy().filter(L=>L[0].z===z),M=myMv().filter(m=>m.t
 function myTroops(){const G=hlpBy(),M=myMv();return G.length||M.length?`<div class="sec fs"><h3>${I('helmet')} Mes troupes dehors</h3><div class="tpcl">${G.map(L=>hlpCard(L)).join('')}${M.map(m=>mvCard(m)).join('')}</div></div>`:''}
 // repère sur la carte : mes soldats dans la bataille d'un autre
 function drawHlp(k){const G=hlpBy();if(!G.length)return;ctx.save();ctx.setTransform(dpr,0,0,dpr,0,0);ctx.font='800 12.5px Sora,sans-serif';for(const L of G){const p=zoneXY[L[0].z];if(!p)continue;const x=p[0]*k+tr.x,y=p[1]*k+tr.y+30;if(x<-90||y<-30||x>Wd+90||y>Ht+30)continue;const tx='Mes soldats : '+fmt(Math.round(L.reduce((a,h)=>a+h.s*h.k,0))),w=ctx.measureText(tx).width+20;ctx.fillStyle='#0e2a33';ctx.strokeStyle=ownerColor('P')||'#ff7a45';ctx.lineWidth=2.5;ctx.beginPath();ctx.roundRect(x-w/2,y-12,w,24,12);ctx.fill();ctx.stroke();ctx.fillStyle='#fff';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(tx,x,y+.5)}ctx.restore()}
-function recall(id){const m=state.mv.find(x=>x.id===id);if(!m||m.own!=='P'||m.kind==='retreat')return;if(m.crossed){toast('Tes troupes ont déjà franchi la frontière : impossible de les rappeler, la guerre est déclarée.','bad');return}const D=m.t1-m.t0,e=state.t-m.t0;state.mv.splice(state.mv.indexOf(m),1);
+// demi-tour en plein trajet : le retour dure autant que le chemin déjà fait
+function turnBack(m){const D=m.t1-m.t0,e=clamp(state.t-m.t0,.002,D);const x=state.mv.indexOf(m);if(x>=0)state.mv.splice(x,1);state.mv.push({id:state.nid++,own:'P',from:m.to,to:m.from,s:m.s,a:m.a,tk:m.tk,bt:m.bt,av:m.av,mode:m.mode,way:m.way?m.way.slice().reverse():undefined,t0:state.t+e-D,t1:state.t+e,kind:'retreat'});return e}
+// renforts en route : dès que leur bataille est finie, ils font demi-tour tout seuls
+function supTick(){if(MP&&!mpGot)return;const G={};for(const m of state.mv.slice()){if(m.own!=='P'||m.remote||m.kind!=='attack'||!m.side||m.t1<=state.t)continue;const L=(state.battles||[]).filter(B=>B.z===m.to&&(!B.remote||state.t<B.t1));let B=L.find(b=>b.id===m.sb);if(!B){const C=battleAtAny(m.to);if(C&&(m.sb==null||C.a0===m.sa)){B=C;m.sb=C.id;m.sa=C.a0;m.sr=C.remote?1:0}}
+  if(B){m.sg=0;continue}if(m.sb==null||m.sr){if(!m.sg){m.sg=Date.now();continue}if(Date.now()-m.sg<20000)continue}(G[m.to]=G[m.to]||[]).push(m)}
+ for(const z in G){let n=0,e=0;for(const m of G[z]){n+=m.s;e=Math.max(e,turnBack(m))}const nm=cityOf(+z)||Z[z].n;toast(`${I('swords')} La bataille de <b>${esc(nm)}</b> est finie : tes renforts en route (${fmt(n)} soldats) font demi-tour et rentrent dans ${dur(e)}.`,'',null);evPop('sup'+z,`Bataille finie à ${nm}`,`Tes ${fmt(n)} soldats en route rentrent chez eux.`,null,null,'swords','');dirty=true;lastHTML='';render()}}
+function recall(id){const m=state.mv.find(x=>x.id===id);if(!m||m.own!=='P'||m.kind==='retreat')return;if(m.crossed){toast('Tes troupes ont déjà franchi la frontière : impossible de les rappeler, la guerre est déclarée.','bad');return}const e=clamp(state.t-m.t0,.002,m.t1-m.t0);
  if(m.kind==='scout'){toast('Éclaireur rappelé.');dirty=true;render();return}
- state.mv.push({id:state.nid++,own:'P',from:m.to,to:m.from,s:m.s,a:m.a,tk:m.tk,bt:m.bt,av:m.av,mode:m.mode,way:m.way?m.way.slice().reverse():undefined,t0:state.t+e-D,t1:state.t+e,kind:'retreat'});toast(`${I('swords')} ${m.side?'Aide':'Attaque'} annulée : tes troupes font demi-tour et rentrent dans ${dur(e)}.`);dirty=true;render()}
+ turnBack(m);toast(`${I('swords')} ${m.side?'Aide':'Attaque'} annulée : tes troupes font demi-tour et rentrent dans ${dur(e)}.`);dirty=true;render()}
 function retreat(m,s,lost){if(s<=0)return;const h=(m.t1-m.t0)*(m.mode==='pied'?1:1);state.mv.push({id:state.nid++,own:m.own,from:m.to,to:m.from,s,a:lost?Math.round(m.a*.4):m.a,tk:lost?Math.round(m.tk*.4):m.tk,bt:m.bt,av:m.av,mode:m.mode,way:m.way?m.way.slice().reverse():undefined,t0:state.t,t1:state.t+h*TF,kind:'retreat'})}
 const TIPS={
  armes:{t:'Équiper tes soldats',ic:'rifle',s:[['helmet','Une arme équipe un soldat. Un soldat équipé compte <b>deux fois plus</b> au combat.'],['target','Dans le formulaire d’envoi, laisse cochée la case <b>« Équiper avec les armes »</b>.'],['swords','Les armes partent avec les soldats. Une partie peut être perdue au combat, le reste revient avec les survivants.']],ok:'Compris'},
