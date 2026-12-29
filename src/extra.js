@@ -57,6 +57,13 @@ async function mClose(db, m) {
 }
 const country = (db, uid) => db.prepare('SELECT chief, st FROM members WHERE uid=?').bind(uid).first();
 
+// une déclaration de guerre sans assez de soutiens s'annule au bout de 24 h
+let warT = 0;
+async function warSweep(db) {
+  const now = Date.now(); if (now - warT < 300000) return; warT = now;
+  try { await db.prepare('DELETE FROM wardecl WHERE opened IS NULL AND t<?').bind(now - DAY).run(); } catch (e) {}
+}
+
 async function pressWithVotes(req, env, core) {
   const r = await core(req);
   if (!r.ok) return r;
@@ -129,6 +136,7 @@ export async function extra(req, env, core) {
     if (p === '/api/x/miss' && req.method === 'GET') {
       const me = await who(req, core); if (!me) return json({ error: 'Connecte-toi.' }, 401);
       await tables(env.DB);
+      await warSweep(env.DB);
       const now = Date.now(), c = await country(env.DB, me.uid), chief = c ? String(c.chief) : me.uid;
       for (const m of (await env.DB.prepare('SELECT * FROM pmiss WHERE chief=? AND st=0 AND fin<=?').bind(chief, now).all()).results || []) await mClose(env.DB, m);
       const list = (await env.DB.prepare('SELECT id, k, n, got, pay, fin, st FROM pmiss WHERE chief=? AND (st=0 OR (st=1 AND t>?)) ORDER BY st, id DESC LIMIT 8').bind(chief, now - MLIFE).all()).results || [];
@@ -140,7 +148,7 @@ export async function extra(req, env, core) {
     // les réponses reçues à mes commentaires (3 derniers jours)
     if (p === '/api/x/replies' && req.method === 'GET') {
       const me = await who(req, core); if (!me) return json({ error: 'Connecte-toi.' }, 401);
-      await tables(env.DB);
+      await tables(env.DB); await warSweep(env.DB);
       const q = await env.DB.prepare('SELECT c.id, c.aid, c.txt, c.uid, p.name FROM acoms m JOIN pcreply r ON r.parent=m.id JOIN acoms c ON c.id=r.cid LEFT JOIN players p ON p.uid=c.uid WHERE m.uid=? AND c.uid<>? AND c.t>? ORDER BY c.id DESC LIMIT 20').bind(me.uid, me.uid, Date.now() - 3 * 86400000).all();
       const c = await env.DB.prepare('SELECT amt, n FROM pjcash WHERE uid=? AND amt>0').bind(me.uid).first();
       return json({ list: q.results || [], cash: c ? c.amt : 0, n: c ? c.n : 0 });
