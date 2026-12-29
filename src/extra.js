@@ -30,6 +30,7 @@ function tables(db) {
     await db.prepare('CREATE INDEX IF NOT EXISTS pmiss_c ON pmiss (chief, st)').run();
     await db.prepare('CREATE TABLE IF NOT EXISTS pmgive (mid INTEGER, uid TEXT, n INTEGER, PRIMARY KEY (mid, uid))').run();
     await db.prepare('CREATE TABLE IF NOT EXISTS pmbox (uid TEXT, k TEXT, amt INTEGER, PRIMARY KEY (uid, k))').run();
+    await db.prepare('CREATE TABLE IF NOT EXISTS pedit (aid INTEGER PRIMARY KEY, t INTEGER)').run();
     await db.prepare('CREATE TABLE IF NOT EXISTS pgrade (uid TEXT PRIMARY KEY, pts INTEGER)').run();
   })().catch(e => { ready = null; throw e; });
   return ready;
@@ -83,6 +84,7 @@ async function pressWithVotes(req, env, core) {
       }
       for (const c of d.coms) { const x = by[c.id]; c.up = x ? x.up | 0 : 0; c.dn = x ? x.dn | 0 : 0; c.my = x ? x.my | 0 : 0; if (re[c.id]) c.re = re[c.id]; }
     }
+    { const e = {}; await tables(env.DB); for (const x of (await env.DB.prepare('SELECT aid, t FROM pedit ORDER BY t DESC LIMIT 300').all()).results || []) e[x.aid] = x.t; for (const a of d.articles || []) if (e[a.id]) a.ed = e[a.id]; }
     // journaux payants : sans abonnement, on ne reçoit que le début de l'article
     await tables(env.DB);
     const me = String(d.me || ''), now = Date.now();
@@ -154,8 +156,8 @@ export async function extra(req, env, core) {
       return json({ list: q.results || [], cash: c ? c.amt : 0, n: c ? c.n : 0 });
     }
     if (req.method !== 'POST') return json({ error: 'Introuvable' }, 404);
-    if (!['/api/x/comvote', '/api/x/reply', '/api/x/bio', '/api/x/biodel', '/api/x/paperprice', '/api/x/papersub', '/api/x/papercash', '/api/x/paperlogo', '/api/x/logomod', '/api/x/missnew', '/api/x/missgive', '/api/x/missend', '/api/x/missbox', '/api/x/grade'].includes(p)) return json({ error: 'Introuvable' }, 404);
-    const raw = await req.text(); if (raw.length > (p === '/api/x/paperlogo' ? LOGO_MAX + 200 : 2000)) return json({ error: 'Trop long.' }, 413);
+    if (!['/api/x/comvote', '/api/x/reply', '/api/x/bio', '/api/x/biodel', '/api/x/paperprice', '/api/x/papersub', '/api/x/papercash', '/api/x/paperlogo', '/api/x/logomod', '/api/x/missnew', '/api/x/missgive', '/api/x/missend', '/api/x/missbox', '/api/x/grade', '/api/x/artedit'].includes(p)) return json({ error: 'Introuvable' }, 404);
+    const raw = await req.text(); if (raw.length > (p === '/api/x/paperlogo' ? LOGO_MAX + 200 : p === '/api/x/artedit' ? 9000 : 2000)) return json({ error: 'Trop long.' }, 413);
     let b; try { b = JSON.parse(raw); } catch (e) { b = null; }
     if (!b || typeof b !== 'object') return json({ error: 'Demande invalide.' }, 400);
     const me = await who(req, core); if (!me) return json({ error: 'Connecte-toi.' }, 401);
@@ -211,6 +213,29 @@ export async function extra(req, env, core) {
       if (b.v === 'up' || b.v === 'dn') await env.DB.prepare('INSERT INTO pcvotes (cid,uid,v) VALUES (?,?,?) ON CONFLICT(cid,uid) DO UPDATE SET v=excluded.v').bind(id, me.uid, b.v === 'up' ? 1 : -1).run();
       else await env.DB.prepare('DELETE FROM pcvotes WHERE cid=? AND uid=?').bind(id, me.uid).run();
       return json({ ok: true });
+    }
+    // corriger son article : le texte repasse par les mêmes règles et le même filtre qu'un nouvel article
+    if (p === '/api/x/artedit') {
+      const id = Number(b.id), now = Date.now(), bad = artBad(b.body); if (bad) return json({ error: bad }, 400);
+      const a = Number.isInteger(id) ? await env.DB.prepare('SELECT id, uid FROM articles WHERE id=?').bind(id).first() : null;
+      if (!a || String(a.uid) !== me.uid) return json({ error: 'Ce n’est pas ton article.' }, 403);
+      const e = await env.DB.prepare('SELECT t FROM pedit WHERE aid=?').bind(id).first(); if (e && now - e.t < 15000) return json({ error: 'Attends quelques secondes.' }, 429);
+      const last = await env.DB.prepare('SELECT id, t FROM articles WHERE uid=? ORDER BY t DESC LIMIT 1').bind(me.uid).first(), fresh = last && now - last.t < 120000;
+      if (fresh) await env.DB.prepare('UPDATE articles SET t=? WHERE id=?').bind(now - 120000, last.id).run();
+      let r;
+      try {
+        const h = new Headers(req.headers); h.delete('content-length');
+        r = await core(new Request(new URL('/api/press/article', req.url), { method: 'POST', headers: h, body: JSON.stringify({ title: String(b.title || ''), body: String(b.body || ''), cat: String(b.cat || 'Politique'), img: '' }) }));
+        if (r.ok) {
+          const n = await env.DB.prepare('SELECT id, title, body, cat FROM articles WHERE uid=? AND t>=? ORDER BY id DESC LIMIT 1').bind(me.uid, now - 5000).first();
+          if (n && n.id > id) {
+            await env.DB.prepare('DELETE FROM articles WHERE id=?').bind(n.id).run();
+            await env.DB.prepare('UPDATE articles SET title=?, body=?, cat=? WHERE id=? AND uid=?').bind(n.title, n.body, n.cat, id, me.uid).run();
+            await env.DB.prepare('INSERT INTO pedit (aid,t) VALUES (?,?) ON CONFLICT(aid) DO UPDATE SET t=excluded.t').bind(id, now).run();
+          } else return json({ error: 'Modification impossible.' }, 500);
+        }
+      } finally { if (fresh) await env.DB.prepare('UPDATE articles SET t=? WHERE id=?').bind(last.t, last.id).run(); }
+      return r.ok ? json({ ok: true }) : r;
     }
     if (p === '/api/x/reply') {
       const to = Number(b.to), par = Number.isInteger(to) ? await env.DB.prepare('SELECT id, aid FROM acoms WHERE id=?').bind(to).first() : null;
