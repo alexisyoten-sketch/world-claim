@@ -1,9 +1,10 @@
-// Petits ajouts au serveur : votes et réponses sur les commentaires de la presse, journaux payants, bio des joueurs.
+// Petits ajouts au serveur : votes et réponses sur les commentaires de la presse, journaux payants, bio des joueurs, missions du pays, grades.
 // Le reste du jeu passe, sans changement, par le serveur principal (reçu ici sous le nom « core »).
 const json = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
 const BIO_MAX = 160, BIO_WAIT = 4000, DAY = 86400000;
 const LOGO = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+=*)$/, LOGO_MAX = 40000;
 const PRICES = [0, 100, 250, 500, 1000, 2000], ACCESS = 7 * DAY; // un abonnement payé = 7 jours de lecture
+const MKIND = ['ble', 'petrole', 'fer', 'armes', 'soldats'], MLIFE = 3 * DAY, MOPEN = 3; // missions : 3 jours, 3 à la fois
 
 let ready = null;
 function tables(db) {
@@ -16,6 +17,11 @@ function tables(db) {
     await db.prepare('CREATE TABLE IF NOT EXISTS pjaccess (uid TEXT, paper TEXT, until INTEGER, PRIMARY KEY (uid, paper))').run();
     await db.prepare('CREATE TABLE IF NOT EXISTS pjlogo (uid TEXT PRIMARY KEY, img TEXT, k TEXT, ok INTEGER, t INTEGER)').run();
     await db.prepare('CREATE TABLE IF NOT EXISTS pjcash (uid TEXT PRIMARY KEY, amt INTEGER, n INTEGER)').run();
+    await db.prepare('CREATE TABLE IF NOT EXISTS pmiss (id INTEGER PRIMARY KEY AUTOINCREMENT, chief TEXT, k TEXT, n INTEGER, got INTEGER DEFAULT 0, pay INTEGER, t INTEGER, fin INTEGER, st INTEGER DEFAULT 0)').run();
+    await db.prepare('CREATE INDEX IF NOT EXISTS pmiss_c ON pmiss (chief, st)').run();
+    await db.prepare('CREATE TABLE IF NOT EXISTS pmgive (mid INTEGER, uid TEXT, n INTEGER, PRIMARY KEY (mid, uid))').run();
+    await db.prepare('CREATE TABLE IF NOT EXISTS pmbox (uid TEXT, k TEXT, amt INTEGER, PRIMARY KEY (uid, k))').run();
+    await db.prepare('CREATE TABLE IF NOT EXISTS pgrade (uid TEXT PRIMARY KEY, pts INTEGER)').run();
   })().catch(e => { ready = null; throw e; });
   return ready;
 }
@@ -29,6 +35,18 @@ async function who(req, core) {
   const d = await r.json().catch(() => null);
   return d && d.me ? { uid: String(d.me), mod: !!d.mod, papers: new Set((d.papers || []).map(x => String(x.uid))) } : null;
 }
+
+// missions du pays : l'argent du chef est mis de côté à la création, et payé au fur et à mesure des livraisons
+const mPaid = (m, got) => Math.floor(m.pay * got / m.n);
+const boxAdd = (db, uid, k, amt) => db.prepare('INSERT INTO pmbox (uid,k,amt) VALUES (?,?,?) ON CONFLICT(uid,k) DO UPDATE SET amt=amt+excluded.amt').bind(uid, k, amt).run();
+// on ferme une mission une seule fois, et le chef récupère ce qui n'a pas été gagné
+async function mClose(db, m) {
+  const w = await db.prepare('UPDATE pmiss SET st=2 WHERE id=? AND st=0 AND got=?').bind(m.id, m.got).run();
+  if (!(w.meta && w.meta.changes)) return false;
+  const back = m.pay - mPaid(m, m.got); if (back > 0) await boxAdd(db, m.chief, 'argent', back);
+  return true;
+}
+const country = (db, uid) => db.prepare('SELECT chief, st FROM members WHERE uid=?').bind(uid).first();
 
 async function pressWithVotes(req, env, core) {
   const r = await core(req);
@@ -86,7 +104,19 @@ export async function extra(req, env, core) {
       const me = await who(req, core); if (!me) return json({ error: 'Connecte-toi.' }, 401);
       await tables(env.DB);
       const x = await env.DB.prepare('SELECT bio FROM pbios WHERE uid=?').bind(uid).first();
-      return json({ bio: (x && x.bio) || '', mod: me.mod });
+      const g = await env.DB.prepare('SELECT pts FROM pgrade WHERE uid=?').bind(uid).first();
+      return json({ bio: (x && x.bio) || '', mod: me.mod, g: g ? g.pts : 0 });
+    }
+    if (p === '/api/x/miss' && req.method === 'GET') {
+      const me = await who(req, core); if (!me) return json({ error: 'Connecte-toi.' }, 401);
+      await tables(env.DB);
+      const now = Date.now(), c = await country(env.DB, me.uid), chief = c ? String(c.chief) : me.uid;
+      for (const m of (await env.DB.prepare('SELECT * FROM pmiss WHERE chief=? AND st=0 AND fin<=?').bind(chief, now).all()).results || []) await mClose(env.DB, m);
+      const list = (await env.DB.prepare('SELECT id, k, n, got, pay, fin, st FROM pmiss WHERE chief=? AND (st=0 OR (st=1 AND t>?)) ORDER BY st, id DESC LIMIT 8').bind(chief, now - MLIFE).all()).results || [];
+      for (const m of list) { m.by = (await env.DB.prepare('SELECT g.uid, g.n, p.name FROM pmgive g LEFT JOIN players p ON p.uid=g.uid WHERE g.mid=? ORDER BY g.n DESC LIMIT 3').bind(m.id).all()).results || []; m.left = m.fin - now; delete m.fin; }
+      const gr = {}; for (const x of (await env.DB.prepare('SELECT uid, pts FROM pgrade WHERE uid=?1 OR uid IN (SELECT uid FROM members WHERE chief=?1)').bind(chief).all()).results || []) gr[x.uid] = x.pts;
+      const box = await env.DB.prepare('SELECT COUNT(*) c FROM pmbox WHERE uid=? AND amt>0').bind(me.uid).first();
+      return json({ chief, mine: !c, cit: !!c && c.st !== 'res', list, gr, box: box ? box.c : 0 });
     }
     // les réponses reçues à mes commentaires (3 derniers jours)
     if (p === '/api/x/replies' && req.method === 'GET') {
@@ -97,7 +127,7 @@ export async function extra(req, env, core) {
       return json({ list: q.results || [], cash: c ? c.amt : 0, n: c ? c.n : 0 });
     }
     if (req.method !== 'POST') return json({ error: 'Introuvable' }, 404);
-    if (!['/api/x/comvote', '/api/x/reply', '/api/x/bio', '/api/x/biodel', '/api/x/paperprice', '/api/x/papersub', '/api/x/papercash', '/api/x/paperlogo', '/api/x/logomod'].includes(p)) return json({ error: 'Introuvable' }, 404);
+    if (!['/api/x/comvote', '/api/x/reply', '/api/x/bio', '/api/x/biodel', '/api/x/paperprice', '/api/x/papersub', '/api/x/papercash', '/api/x/paperlogo', '/api/x/logomod', '/api/x/missnew', '/api/x/missgive', '/api/x/missend', '/api/x/missbox', '/api/x/grade'].includes(p)) return json({ error: 'Introuvable' }, 404);
     const raw = await req.text(); if (raw.length > (p === '/api/x/paperlogo' ? LOGO_MAX + 200 : 2000)) return json({ error: 'Trop long.' }, 413);
     let b; try { b = JSON.parse(raw); } catch (e) { b = null; }
     if (!b || typeof b !== 'object') return json({ error: 'Demande invalide.' }, 400);
@@ -106,6 +136,48 @@ export async function extra(req, env, core) {
     if (!u || u.banned) return json({ error: 'Action impossible.' }, 403);
     await tables(env.DB);
 
+    if (p === '/api/x/missnew') {
+      const n = Number(b.n), pay = Number(b.pay), now = Date.now();
+      if (!MKIND.includes(b.k) || !Number.isInteger(n) || n < 1 || n > 1000000) return json({ error: 'Quantité non valide.' }, 400);
+      if (!Number.isInteger(pay) || pay < 100 || pay > 10000000) return json({ error: 'La récompense doit être d’au moins 100 $.' }, 400);
+      if (await country(env.DB, me.uid)) return json({ error: 'Seul le chef du pays peut créer une mission.' }, 403);
+      const w = await env.DB.prepare('INSERT INTO pmiss (chief,k,n,pay,t,fin) SELECT ?1,?2,?3,?4,?5,?6 WHERE (SELECT COUNT(*) FROM pmiss WHERE chief=?1 AND st=0 AND fin>?5)<?7').bind(me.uid, b.k, n, pay, now, now + MLIFE, MOPEN).run();
+      if (!(w.meta && w.meta.changes)) return json({ error: `Tu as déjà ${MOPEN} missions en cours.` }, 409);
+      return json({ ok: true });
+    }
+    if (p === '/api/x/missgive') {
+      const id = Number(b.id), n = Number(b.n), now = Date.now();
+      if (!Number.isInteger(id) || !Number.isInteger(n) || n < 1) return json({ error: 'Quantité non valide.' }, 400);
+      const c = await country(env.DB, me.uid);
+      const m = c && c.st !== 'res' ? await env.DB.prepare('SELECT * FROM pmiss WHERE id=? AND chief=?').bind(id, String(c.chief)).first() : null;
+      if (!m) return json({ error: c && c.st === 'res' ? 'Tu dois d’abord être accepté comme citoyen.' : 'Mission introuvable.' }, 403);
+      if (m.st || m.fin <= now) return json({ error: 'Cette mission est terminée.' }, 409);
+      const got = m.got + n; if (got > m.n) return json({ error: `Il ne manque plus que ${m.n - m.got}.` }, 409);
+      const w = await env.DB.prepare('UPDATE pmiss SET got=?, st=? WHERE id=? AND st=0 AND got=?').bind(got, got === m.n ? 1 : 0, id, m.got).run();
+      if (!(w.meta && w.meta.changes)) return json({ error: 'Un autre joueur vient de livrer. Réessaie.' }, 409);
+      await boxAdd(env.DB, m.chief, m.k, n);
+      await env.DB.prepare('INSERT INTO pmgive (mid,uid,n) VALUES (?,?,?) ON CONFLICT(mid,uid) DO UPDATE SET n=n+excluded.n').bind(id, me.uid, n).run();
+      return json({ ok: true, pay: mPaid(m, got) - mPaid(m, m.got), done: got === m.n });
+    }
+    if (p === '/api/x/missend') {
+      const m = await env.DB.prepare('SELECT * FROM pmiss WHERE id=? AND chief=? AND st=0').bind(Number(b.id) | 0, me.uid).first();
+      if (!m) return json({ error: 'Cette mission est terminée.' }, 409);
+      return await mClose(env.DB, m) ? json({ ok: true }) : json({ error: 'Un joueur vient de livrer. Réessaie.' }, 409);
+    }
+    // le chef récupère ce qui a été livré (et l'argent non dépensé)
+    if (p === '/api/x/missbox') {
+      const got = {};
+      for (const x of (await env.DB.prepare('SELECT k, amt FROM pmbox WHERE uid=? AND amt>0').bind(me.uid).all()).results || []) {
+        const w = await env.DB.prepare('UPDATE pmbox SET amt=amt-?1 WHERE uid=?2 AND k=?3 AND amt>=?1').bind(x.amt, me.uid, x.k).run();
+        if (w.meta && w.meta.changes) got[x.k] = x.amt;
+      }
+      return json({ got });
+    }
+    if (p === '/api/x/grade') {
+      const v = Number(b.pts); if (!Number.isInteger(v) || v < 0 || v > 100000) return json({ error: 'Demande invalide.' }, 400);
+      await env.DB.prepare('INSERT INTO pgrade (uid,pts) VALUES (?,?) ON CONFLICT(uid) DO UPDATE SET pts=MAX(pts,excluded.pts)').bind(me.uid, v).run();
+      return json({ ok: true });
+    }
     if (p === '/api/x/comvote') {
       const id = Number(b.id); if (!Number.isInteger(id)) return json({ error: 'Commentaire introuvable.' }, 400);
       if (!await env.DB.prepare('SELECT id FROM acoms WHERE id=?').bind(id).first()) return json({ error: 'Commentaire introuvable.' }, 404);
