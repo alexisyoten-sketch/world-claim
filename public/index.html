@@ -818,7 +818,7 @@ document.addEventListener('click',e=>{if(!e.target.closest('#reset-game'))return
 document.addEventListener('click',e=>{if(!e.target.closest('#logopick')&&!e.target.closest('#brand'))$('#logopick').hidden=true});
 setLogo(logoK);
 /* ---------- mise à jour du jeu pour les joueurs déjà connectés ---------- */
-const WCVER='569ab730c6';let verNew=false,verHid=0;
+const WCVER='fb6b78cf52';let verNew=false,verHid=0;
 async function verReload(){try{await Promise.race([pushSave(),new Promise(r=>setTimeout(r,2500))])}catch(e){}location.reload()}
 async function verCheck(){if(verNew||!/^https?:$/.test(location.protocol))return;try{const r=await fetch('/version.json',{cache:'no-store'});if(!r.ok)return;const d=await r.json();if(!d.v||d.v===WCVER)return;
  try{if(sessionStorage.getItem('wc-ver')===d.v)return}catch(e){}verNew=d.v;const b=document.createElement('div');b.id='verb';b.setAttribute('role','status');b.innerHTML='<span><b>Nouvelle version du jeu</b><small>Ta partie est sauvegardée.</small></span><button class="btn pri" id="ver-go">Mettre à jour</button>';document.body.appendChild(b);$('#ver-go').onclick=e=>{e.target.disabled=true;verGo()}}catch(e){}}
@@ -1218,7 +1218,7 @@ function draw(){
  drawForts(k);{const ga=ctx.globalAlpha;ctx.globalAlpha=1;drawBuildings(k);drawPorts(k);drawAeros(k);drawMyBadge(k);try{drawHlp(k)}catch(e){}ctx.globalAlpha=ga;ctx.setTransform(dpr*k,0,0,dpr*k,dpr*tr.x,dpr*tr.y)}animNeed=(pickOn&&!state.rm)||!!state.trip||FXL.length>0||!!(state.msl&&state.msl.length);
  for(let m of state.mv){if(!seeMv(m))continue;animNeed=true;const LW=m.mode==='avion'||m.mode==='bateau'?null:mvWay(m);if(!LW&&m.mode!=='avion'&&m.mode!=='bateau')m={...m,mode:'bateau'};const a=airPt(m.from,m),b=airPt(m.to,m);const p=clamp((state.t-m.t0)/(m.t1-m.t0),0,1);
   const col=m.own==='P'?ownerColor('P'):ownerColor(m.own);const air=m.mode==='avion';
-  if(m.mode==='bateau'){const R=seaRoute(m);ctx.setLineDash([6/k,4/k]);ctx.strokeStyle=col;ctx.lineWidth=2/k;ctx.lineJoin='round';ctx.beginPath();ctx.moveTo(R[0][0],R[0][1]);for(let j=1;j<R.length;j++)ctx.lineTo(R[j][0],R[j][1]);ctx.stroke();ctx.setLineDash([]);const P=routeAt(R,p);{let Lt=0,Lw=0;for(let j=1;j<R.length;j++){const d=Math.hypot(R[j][0]-R[j-1][0],R[j][1]-R[j-1][1]);Lt+=d;if(j<R.length-1)Lw+=d}const ashore=R.length>2&&p*Lt>Lw;
+  if(m.mode==='bateau'){const R=seaRoute(m);if(!R)continue;ctx.setLineDash([6/k,4/k]);ctx.strokeStyle=col;ctx.lineWidth=2/k;ctx.lineJoin='round';ctx.beginPath();ctx.moveTo(R[0][0],R[0][1]);for(let j=1;j<R.length;j++)ctx.lineTo(R[j][0],R[j][1]);ctx.stroke();ctx.setLineDash([]);const P=routeAt(R,p);{let Lt=0,Lw=0;for(let j=1;j<R.length;j++){const d=Math.hypot(R[j][0]-R[j-1][0],R[j][1]-R[j-1][1]);Lt+=d;if(j<R.length-1)Lw+=d}const ashore=R.length>2&&p*Lt>Lw;
    if(ashore){const c=R[R.length-2],w=R[R.length-3];drawUnit({...m,s:0},c[0]*k+tr.x,c[1]*k+tr.y,Math.atan2(c[1]-w[1],c[0]-w[0]),col,k);drawUnit({...m,mode:'pied'},P[0]*k+tr.x,P[1]*k+tr.y,P[2],col,k)}else drawUnit(m,P[0]*k+tr.x,P[1]*k+tr.y,P[2],col,k)}ctx.beginPath();ctx.arc(b[0],b[1],10/k,0,7);ctx.strokeStyle=col;ctx.lineWidth=3/k;ctx.stroke();continue}
   const mx=(a[0]+b[0])/2,my=(a[1]+b[1])/2-(air?Math.hypot(b[0]-a[0],b[1]-a[1])*.25:0);
   const wayPath=()=>{if(LW){ctx.lineJoin='round';ctx.moveTo(LW[0][0],LW[0][1]);for(let j=1;j<LW.length;j++)ctx.lineTo(LW[j][0],LW[j][1])}else{ctx.moveTo(a[0],a[1]);ctx.quadraticCurveTo(mx,my,b[0],b[1])}};
@@ -2397,24 +2397,39 @@ function drawForts(k){const rel=k/fitK;const fa=clamp((rel-1.6)/1.2,0,1);if(fa<=
   ctx.restore()}}
 /* ---- routes maritimes ---- */
 const ROUTES=new Map();
-function seaRoute(m){const key=m.from+'>'+m.to;if(ROUTES.has(key))return ROUTES.get(key);const a=portXY(m.from),bL=zoneXY[m.to],b=coastPt(m.to)?portXY(m.to):bL;let r=[a,b,bL];
- try{const pad=Math.max(6,Math.hypot(b[0]-a[0],b[1]-a[1])*.6);const x0=Math.min(a[0],b[0])-pad,y0=Math.min(a[1],b[1])-pad,x1=Math.max(a[0],b[0])+pad,y1=Math.max(a[1],b[1])+pad;
-  const N=180,sx=N/(x1-x0),sy=N/(y1-y0),s=Math.min(sx,sy),GW=Math.ceil((x1-x0)*s),GH=Math.ceil((y1-y0)*s);
-  const c=document.createElement('canvas');c.width=GW;c.height=GH;const g=c.getContext('2d');g.setTransform(s,0,0,s,-x0*s,-y0*s);g.fillStyle='#000';g.fill(landAll);g.lineWidth=1.2/s;g.strokeStyle='#000';g.stroke(landAll);
-  const D=g.getImageData(0,0,GW,GH).data;const land=new Uint8Array(GW*GH);for(let j=0;j<GW*GH;j++)land[j]=D[j*4+3]>40?1:0;
-  const cell=p=>[Math.max(0,Math.min(GW-1,Math.floor((p[0]-x0)*s))),Math.max(0,Math.min(GH-1,Math.floor((p[1]-y0)*s)))];
-  const nearWater=p=>{const [cx,cy]=cell(p);let best=null,bd=1e9;for(let R=0;R<40&&!best;R++)for(let dy=-R;dy<=R;dy++)for(let dx=-R;dx<=R;dx++){if(Math.max(Math.abs(dx),Math.abs(dy))!==R)continue;const x=cx+dx,y=cy+dy;if(x<0||y<0||x>=GW||y>=GH||land[y*GW+x])continue;const d=dx*dx+dy*dy;if(d<bd){bd=d;best=[x,y]}}return best};
-  const S=nearWater(a),E=nearWater(b);if(S&&E){const idx=(x,y)=>y*GW+x;const gS=new Float32Array(GW*GH).fill(1e9),from=new Int32Array(GW*GH).fill(-1);const open=[[0,idx(S[0],S[1])]];gS[idx(S[0],S[1])]=0;const goal=idx(E[0],E[1]);const h=i=>Math.hypot(i%GW-E[0],(i/GW|0)-E[1]);
-   const push=(f,i)=>{open.push([f,i]);let k=open.length-1;while(k>0){const p=(k-1)>>1;if(open[p][0]<=open[k][0])break;[open[p],open[k]]=[open[k],open[p]];k=p}};
-   const pop=()=>{const top=open[0];const last=open.pop();if(open.length){open[0]=last;let k=0;for(;;){const l=2*k+1,r2=l+1;let m2=k;if(l<open.length&&open[l][0]<open[m2][0])m2=l;if(r2<open.length&&open[r2][0]<open[m2][0])m2=r2;if(m2===k)break;[open[m2],open[k]]=[open[k],open[m2]];k=m2}}return top};
-   const coast=i=>{const x=i%GW,y=i/GW|0;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){const X=x+dx,Y=y+dy;if(X>=0&&Y>=0&&X<GW&&Y<GH&&land[Y*GW+X])return 1}return 0};
-   let found=false,it=0;while(open.length&&it++<60000){const [,cur]=pop();if(cur===goal){found=true;break}const x=cur%GW,y=cur/GW|0;
-    for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const X=x+dx,Y=y+dy;if(X<0||Y<0||X>=GW||Y>=GH)continue;const ni=Y*GW+X;if(land[ni])continue;const ng=gS[cur]+(dx&&dy?1.414:1)+(coast(ni)?.6:0);if(ng<gS[ni]){gS[ni]=ng;from[ni]=cur;push(ng+h(ni),ni)}}}
-   if(found){let pts=[];for(let i=goal;i!==-1;i=from[i])pts.push([i%GW,i/GW|0]);pts.reverse();
-    const los=(p,q)=>{const n=Math.ceil(Math.hypot(q[0]-p[0],q[1]-p[1])*2);for(let j=1;j<n;j++){const x=Math.round(p[0]+(q[0]-p[0])*j/n),y=Math.round(p[1]+(q[1]-p[1])*j/n);if(land[y*GW+x])return false}return true};
-    const sm=[pts[0]];let i=0;while(i<pts.length-1){let j=pts.length-1;while(j>i+1&&!los(pts[i],pts[j]))j--;sm.push(pts[j]);i=j}
-    const W2=sm.map(q=>[(q[0]+.5)/s+x0,(q[1]+.5)/s+y0]);r=[a,...W2,b,bL]}}}catch(e){}
- ROUTES.set(key,r);return r}
+// détroits et canaux trop fins pour la grille : on les ouvre (longitude, latitude)
+const STRAITS=[[[-6.3,35.9],[-5.4,36],[-4.6,36.1]],[[15.75,38.4],[15.62,38.2],[15.5,37.8]],[[8.5,41.3],[9.2,41.32],[9.7,41.25]],[[25.8,39.9],[26.15,40.03],[26.4,40.2],[26.75,40.45],[27.4,40.65],[28.8,40.9],[29,41.03],[29.1,41.17],[29.2,41.4]],[[36.4,44.8],[36.55,45.3],[36.7,45.6]],[[12.4,56.3],[12.66,56.04],[12.8,55.6],[12.6,55.2]],[[10.9,56],[10.95,55.5],[11,55.2],[10.8,54.8],[11.2,54.5]],[[1,50.7],[1.5,51],[2.1,51.4]],[[32.6,29.5],[32.55,30],[32.35,30.4],[32.3,31],[32.35,31.5]],[[42.8,13.4],[43.35,12.6],[43.8,12.1]],[[55.6,26.1],[56.5,26.55],[57.1,25.8]],[[103.2,1.35],[103.8,1.17],[104.5,1.35]],[[-80,9.6],[-79.75,9.1],[-79.45,8.7]]];
+function seaMask(x0,y0,x1,y1,s){const GW=Math.ceil((x1-x0)*s),GH=Math.ceil((y1-y0)*s),c=document.createElement('canvas');c.width=GW;c.height=GH;const g=c.getContext('2d',{willReadFrequently:true});g.setTransform(s,0,0,s,-x0*s,-y0*s);g.fillStyle='#000';g.fill(landAll);g.globalCompositeOperation='destination-out';g.lineWidth=2.8/s;g.lineCap=g.lineJoin='round';g.beginPath();for(const L of STRAITS)L.forEach((q,n)=>{const w=proj(q);n?g.lineTo(w[0],w[1]):g.moveTo(w[0],w[1])});g.stroke();
+ const D=g.getImageData(0,0,GW,GH).data,n=GW*GH,land=new Uint8Array(n);for(let j=0;j<n;j++)land[j]=D[j*4+3]>70?1:0;
+ // mers séparées (pour ne pas partir d'un lac ou d'une crique fermée)
+ const lab=new Int32Array(n),st=new Int32Array(n),size=[0];let k=0;for(let a=0;a<n;a++){if(land[a]||lab[a])continue;k++;let t=0,z=0;st[t++]=a;lab[a]=k;while(t){const q=st[--t];z++;const x=q%GW;if(x&&!land[q-1]&&!lab[q-1]){lab[q-1]=k;st[t++]=q-1}if(x<GW-1&&!land[q+1]&&!lab[q+1]){lab[q+1]=k;st[t++]=q+1}if(q>=GW&&!land[q-GW]&&!lab[q-GW]){lab[q-GW]=k;st[t++]=q-GW}if(q+GW<n&&!land[q+GW]&&!lab[q+GW]){lab[q+GW]=k;st[t++]=q+GW}}size.push(z)}
+ return {x0,y0,s,GW,GH,land,lab,size}}
+// plus court chemin sur l'eau entre deux points ; lim = distance maximale tolérée jusqu'à l'eau
+function seaSolve(M,a,b,lim){const {x0,y0,s,GW,GH,land,lab,size}=M,n=GW*GH,K=size.length,da=new Float32Array(K).fill(1e9),db=new Float32Array(K).fill(1e9),ia=new Int32Array(K),ib=new Int32Array(K);
+ const near=(p,D,I)=>{const cx=(p[0]-x0)*s-.5,cy=(p[1]-y0)*s-.5,R=Math.ceil(lim*s)+1;for(let y=Math.max(0,Math.floor(cy-R));y<=Math.min(GH-1,cy+R);y++)for(let x=Math.max(0,Math.floor(cx-R));x<=Math.min(GW-1,cx+R);x++){const l=lab[y*GW+x];if(!l)continue;const d=(x-cx)*(x-cx)+(y-cy)*(y-cy);if(d<D[l]){D[l]=d;I[l]=y*GW+x}}};near(a,da,ia);near(b,db,ib);
+ let bl=0,bv=1e9;for(let l=1;l<K;l++){if(size[l]<25||da[l]>1e8||db[l]>1e8)continue;const v=Math.sqrt(da[l])+Math.sqrt(db[l]);if(v<bv){bv=v;bl=l}}if(!bl)return null;
+ const S=ia[bl],G=ib[bl],gx=G%GW,gy=G/GW|0,g=new Float32Array(n).fill(1e9),fr=new Int32Array(n).fill(-1),done=new Uint8Array(n);let hf=new Float32Array(4096),hi=new Int32Array(4096),hn=0;
+ const push=(f,i)=>{if(hn===hf.length){const a2=new Float32Array(hn*2),b2=new Int32Array(hn*2);a2.set(hf);b2.set(hi);hf=a2;hi=b2}let k=hn++;while(k){const p=(k-1)>>1;if(hf[p]<=f)break;hf[k]=hf[p];hi[k]=hi[p];k=p}hf[k]=f;hi[k]=i};
+ const pop=()=>{const t=hi[0],f=hf[--hn],i=hi[hn];let k=0;for(;;){let c=2*k+1;if(c>=hn)break;if(c+1<hn&&hf[c+1]<hf[c])c++;if(hf[c]>=f)break;hf[k]=hf[c];hi[k]=hi[c];k=c}hf[k]=f;hi[k]=i;return t};
+ const edge=(x,y)=>(x>0&&land[y*GW+x-1])||(x<GW-1&&land[y*GW+x+1])||(y>0&&land[y*GW-GW+x])||(y<GH-1&&land[y*GW+GW+x]),h=(x,y)=>{const u=Math.abs(x-gx),v=Math.abs(y-gy);return Math.max(u,v)+.414*Math.min(u,v)};
+ g[S]=0;push(0,S);let ok=false;while(hn){const c=pop();if(done[c])continue;done[c]=1;if(c===G){ok=true;break}const x=c%GW,y=c/GW|0;for(let dy=-1;dy<=1;dy++)for(let dx=-1;dx<=1;dx++){if(!dx&&!dy)continue;const X=x+dx,Y=y+dy;if(X<0||Y<0||X>=GW||Y>=GH)continue;const q=Y*GW+X;if(land[q]||done[q])continue;if(dx&&dy&&(land[y*GW+X]||land[Y*GW+x]))continue;const v=g[c]+(dx&&dy?1.414:1)+(edge(X,Y)?.8:0);if(v<g[q]){g[q]=v;fr[q]=c;push(v+h(X,Y),q)}}}
+ if(!ok)return null;const P=[];for(let c=G;c!==-1;c=fr[c])P.push([c%GW,c/GW|0]);P.reverse();
+ const los=(p,q)=>{const N=Math.ceil(Math.hypot(q[0]-p[0],q[1]-p[1])*3);for(let j=1;j<N;j++){const x=p[0]+(q[0]-p[0])*j/N+.5,y=p[1]+(q[1]-p[1])*j/N+.5;if(land[(y|0)*GW+(x|0)])return false}return true};
+ const o=[P[0]];let i=0;while(i<P.length-1){let st=1,j=i+1;while(i+st*2<P.length&&los(P[i],P[i+st*2]))st*=2;j=Math.min(P.length-1,i+st*2);while(j>i+1&&!los(P[i],P[j]))j--;o.push(P[j]);i=j}
+ return o.map(q=>[(q[0]+.5)/s+x0,(q[1]+.5)/s+y0])}
+let SEAW=null;
+function seaBox(a,b,pad,N){const x0=Math.max(0,Math.min(a[0],b[0])-pad),y0=Math.min(a[1],b[1])-pad,x1=Math.min(1000,Math.max(a[0],b[0])+pad),y1=Math.max(a[1],b[1])+pad;return seaMask(x0,y0,x1,y1,N/Math.max(x1-x0,y1-y0))}
+function seaCalc(from,to){const a=portXY(from),bL=zoneXY[to],b=coastPt(to)?portXY(to):bL,d=Math.hypot(b[0]-a[0],b[1]-a[1]);let w=null;
+ if(d<32)w=seaSolve(seaBox(a,b,Math.max(5,d*.7),340),a,b,3);
+ if(!w){SEAW=SEAW||seaMask(0,130,1000,790,2);let c=null;for(const L of [3,12,40])if(c=seaSolve(SEAW,a,b,L))break;
+  if(c){// on affine le tracé morceau par morceau
+   const D=[c[0]];for(let i=1;i<c.length;i++){const p=c[i-1],q=c[i],n=Math.max(1,Math.ceil(Math.hypot(q[0]-p[0],q[1]-p[1])/22));for(let j=1;j<=n;j++)D.push([p[0]+(q[0]-p[0])*j/n,p[1]+(q[1]-p[1])*j/n])}
+   w=[];let i=0;while(i<D.length-1){let j=i+1,x0=Math.min(D[i][0],D[j][0]),x1=Math.max(D[i][0],D[j][0]),y0=Math.min(D[i][1],D[j][1]),y1=Math.max(D[i][1],D[j][1]);while(j+1<D.length){const q=D[j+1],X0=Math.min(x0,q[0]),X1=Math.max(x1,q[0]),Y0=Math.min(y0,q[1]),Y1=Math.max(y1,q[1]);if(Math.max(X1-X0,Y1-Y0)>30)break;x0=X0;x1=X1;y0=Y0;y1=Y1;j++}
+    const st=i?w[w.length-1]:a,en=j===D.length-1?b:D[j],f=seaSolve(seaBox([x0,y0],[x1,y1],4,230),st,en,3);if(f)w.push(...(i?f.slice(1):f));else w.push(...D.slice(i,j+1));i=j}}}
+ return w?[a,...w,b,bL]:[a,b,bL]}
+// calcul en arrière-plan, un trajet à la fois ; en attendant, le trait n'est pas dessiné
+const SEAQ=[];let seaT=0;function seaStep(){seaT=0;const k=SEAQ.shift();if(k){const [f,t]=k.split('>');let r;try{r=seaCalc(+f,+t)}catch(e){r=[portXY(+f),coastPt(+t)?portXY(+t):zoneXY[+t],zoneXY[+t]]}if(ROUTES.size>300)ROUTES.clear();ROUTES.set(k,r);dirty=true}if(SEAQ.length)seaT=setTimeout(seaStep,40)}
+function seaRoute(m){const key=m.from+'>'+m.to,c=ROUTES.get(key);if(c)return c;if(!SEAQ.includes(key))SEAQ.push(key);if(!seaT)seaT=setTimeout(seaStep,20);return null}
 function routeAt(pts,p){let L=0;const seg=[];for(let i=1;i<pts.length;i++){const d=Math.hypot(pts[i][0]-pts[i-1][0],pts[i][1]-pts[i-1][1]);seg.push(d);L+=d}let t=p*L;for(let i=0;i<seg.length;i++){if(t<=seg[i]||i===seg.length-1){const f=seg[i]?Math.min(1,t/seg[i]):0;const A=pts[i],B=pts[i+1];return [A[0]+(B[0]-A[0])*f,A[1]+(B[1]-A[1])*f,Math.atan2(B[1]-A[1],B[0]-A[0])]}t-=seg[i]}return [pts[0][0],pts[0][1],0]}
 /* ---- niveau des unités ---- */
 function unitTier(m){const mode=m.mode||'pied';if(m.own==='P'){const zs=myZones().concat(state.home!=null?[state.home]:[]);const mx=k=>zs.reduce((a,i)=>Math.max(a,blv(i,k)),0);return Math.max(1,Math.min(5,mode==='pied'?Math.max(1,mx('base')):mx('usine')||1))}const b=bot(m.own);return Math.max(1,Math.min(5,b?(b.sz||4)-2:1))}
