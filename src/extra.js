@@ -15,6 +15,8 @@ function artBad(t) {
   return new Set(w).size < 10 ? 'Écris de vraies phrases : ton article répète toujours la même chose.' : '';
 }
 
+const PATS = ['ray', 'pts', 'dam', 'che', 'vag', 'los', 'bri', 'eca', 'cro', 'eto', 'ecl', 'lys', 'cou'];
+
 let ready = null;
 function tables(db) {
   if (!ready) ready = (async () => {
@@ -31,6 +33,7 @@ function tables(db) {
     await db.prepare('CREATE TABLE IF NOT EXISTS pmgive (mid INTEGER, uid TEXT, n INTEGER, PRIMARY KEY (mid, uid))').run();
     await db.prepare('CREATE TABLE IF NOT EXISTS pmbox (uid TEXT, k TEXT, amt INTEGER, PRIMARY KEY (uid, k))').run();
     await db.prepare('CREATE TABLE IF NOT EXISTS pedit (aid INTEGER PRIMARY KEY, t INTEGER)').run();
+    await db.prepare('CREATE TABLE IF NOT EXISTS ppat (uid TEXT PRIMARY KEY, pat TEXT)').run();
     await db.prepare('CREATE TABLE IF NOT EXISTS pgrade (uid TEXT PRIMARY KEY, pts INTEGER)').run();
   })().catch(e => { ready = null; throw e; });
   return ready;
@@ -135,6 +138,13 @@ export async function extra(req, env, core) {
       const g = await env.DB.prepare('SELECT pts FROM pgrade WHERE uid=?').bind(uid).first();
       return json({ bio: (x && x.bio) || '', mod: me.mod, g: g ? g.pts : 0 });
     }
+    // motifs choisis par les chefs pour leur territoire
+    if (p === '/api/x/pats' && req.method === 'GET') {
+      const me = await who(req, core); if (!me) return json({ error: 'Connecte-toi.' }, 401);
+      await tables(env.DB); const o = {};
+      for (const x of (await env.DB.prepare("SELECT uid, pat FROM ppat WHERE pat<>'' LIMIT 2000").all()).results || []) o[x.uid] = x.pat;
+      return json({ pats: o });
+    }
     if (p === '/api/x/miss' && req.method === 'GET') {
       const me = await who(req, core); if (!me) return json({ error: 'Connecte-toi.' }, 401);
       await tables(env.DB);
@@ -156,7 +166,7 @@ export async function extra(req, env, core) {
       return json({ list: q.results || [], cash: c ? c.amt : 0, n: c ? c.n : 0 });
     }
     if (req.method !== 'POST') return json({ error: 'Introuvable' }, 404);
-    if (!['/api/x/comvote', '/api/x/reply', '/api/x/bio', '/api/x/biodel', '/api/x/paperprice', '/api/x/papersub', '/api/x/papercash', '/api/x/paperlogo', '/api/x/logomod', '/api/x/missnew', '/api/x/missgive', '/api/x/missend', '/api/x/missbox', '/api/x/grade', '/api/x/artedit'].includes(p)) return json({ error: 'Introuvable' }, 404);
+    if (!['/api/x/comvote', '/api/x/reply', '/api/x/bio', '/api/x/biodel', '/api/x/paperprice', '/api/x/papersub', '/api/x/papercash', '/api/x/paperlogo', '/api/x/logomod', '/api/x/missnew', '/api/x/missgive', '/api/x/missend', '/api/x/missbox', '/api/x/grade', '/api/x/artedit', '/api/x/pat'].includes(p)) return json({ error: 'Introuvable' }, 404);
     const raw = await req.text(); if (raw.length > (p === '/api/x/paperlogo' ? LOGO_MAX + 200 : p === '/api/x/artedit' ? 9000 : 2000)) return json({ error: 'Trop long.' }, 413);
     let b; try { b = JSON.parse(raw); } catch (e) { b = null; }
     if (!b || typeof b !== 'object') return json({ error: 'Demande invalide.' }, 400);
@@ -201,6 +211,11 @@ export async function extra(req, env, core) {
         if (w.meta && w.meta.changes) got[x.k] = x.amt;
       }
       return json({ got });
+    }
+    if (p === '/api/x/pat') {
+      const v = String(b.pat || ''); if (v && !PATS.includes(v)) return json({ error: 'Motif inconnu.' }, 400);
+      await env.DB.prepare('INSERT INTO ppat (uid,pat) VALUES (?,?) ON CONFLICT(uid) DO UPDATE SET pat=excluded.pat').bind(me.uid, v).run();
+      return json({ ok: true });
     }
     if (p === '/api/x/grade') {
       const v = Number(b.pts); if (!Number.isInteger(v) || v < 0 || v > 100000) return json({ error: 'Demande invalide.' }, 400);
