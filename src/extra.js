@@ -6,6 +6,15 @@ const LOGO = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+=*)$/, LOGO_MAX
 const PRICES = [0, 100, 250, 500, 1000, 2000], ACCESS = 7 * DAY; // un abonnement payé = 7 jours de lecture
 const MKIND = ['ble', 'petrole', 'fer', 'armes', 'soldats'], MLIFE = 3 * DAY, MOPEN = 3; // missions : 3 jours, 3 à la fois
 
+// marché : un prix ne peut pas descendre sous 70 % du prix normal, ni dépasser 2 fois ce prix
+const PRIX = { petrole: 9, fer: 50, armes: 260, tank: 2200, bateau: 3500, avion: 4200, missile: 11000, nuke: 160000, decon: 3000 };
+const artMin = 100; // caractères utiles (sans les espaces) dans un article
+function artBad(t) {
+  const x = String(t || ''), w = x.toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
+  if (w.join('').length < artMin) return `Ton article est trop court : il faut au moins ${artMin} caractères.`;
+  return new Set(w).size < 10 ? 'Écris de vraies phrases : ton article répète toujours la même chose.' : '';
+}
+
 let ready = null;
 function tables(db) {
   if (!ready) ready = (async () => {
@@ -90,6 +99,16 @@ async function pressWithVotes(req, env, core) {
 export async function extra(req, env, core) {
   const url = new URL(req.url), p = url.pathname;
   if (p === '/api/press' && req.method === 'GET') return pressWithVotes(req, env, core);
+  if (req.method === 'POST' && (p === '/api/market/list' || p === '/api/press/article')) {
+    const raw = await req.text(); let b = null; try { b = JSON.parse(raw); } catch (e) {}
+    if (b && p === '/api/press/article') { const e = artBad(b.body); if (e) return json({ error: e }, 400); }
+    if (b && p === '/api/market/list' && Object.hasOwn(PRIX, b.k)) {
+      const lo = Math.ceil(PRIX[b.k] * .7), hi = PRIX[b.k] * 2, v = Number(b.p);
+      if (!(v >= lo && v <= hi)) return json({ error: `Prix refusé : choisis entre ${lo} $ et ${hi} $.` }, 400);
+    }
+    const h = new Headers(req.headers); h.delete('content-length');
+    return core(new Request(req.url, { method: 'POST', headers: h, body: raw }));
+  }
   if (!p.startsWith('/api/x/')) return core(req);
   try {
     if (p === '/api/x/logo' && req.method === 'GET') {
