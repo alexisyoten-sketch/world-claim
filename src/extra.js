@@ -16,7 +16,8 @@ function artBad(t) {
 }
 
 const PATS = ['ray', 'pts', 'dam', 'che', 'vag', 'los', 'bri', 'eca', 'cro', 'eto', 'ecl', 'lys', 'cou',
-  'hor', 'ver', 'gri', 'pet', 'plu', 'ann', 'tri', 'pav', 'hex', 'tar', 'spi', 'cam', 'lab', 'fle', 'coe', 'lun', 'tre', 'pat', 'anc', 'neg', 'sol', 'feu', 'epe', 'bou', 'ato', 'cra', 'dia'];
+  'hor', 'ver', 'gri', 'pet', 'plu', 'ann', 'tri', 'pav', 'hex', 'tar', 'spi', 'cam', 'lab', 'fle', 'coe', 'lun', 'tre', 'pat', 'anc', 'neg', 'sol', 'feu', 'epe', 'bou', 'ato', 'cra', 'dia',
+  'bar', 'cib', 'bal', 'gra', 'tig', 'num', 'csq', 'gre', 'obu', 'pch', 'med', 'mne', 'tnk', 'nav', 'sub', 'hel', 'jet', 'fus', 'mis', 'nuc'];
 
 let ready = null;
 function tables(db) {
@@ -138,6 +139,17 @@ export async function extra(req, env, core) {
       const x = await env.DB.prepare('SELECT bio FROM pbios WHERE uid=?').bind(uid).first();
       const g = await env.DB.prepare('SELECT pts FROM pgrade WHERE uid=?').bind(uid).first();
       return json({ bio: (x && x.bio) || '', mod: me.mod, g: g ? g.pts : 0 });
+    }
+    // aéroports et ports du pays, utilisables par ses citoyens
+    if (p === '/api/x/natb' && req.method === 'GET') {
+      const me = await who(req, core); if (!me) return json({ error: 'Connecte-toi.' }, 401);
+      const c = await country(env.DB, me.uid), b = {};
+      if (c && c.st === 'cit') for (const x of (await env.DB.prepare('SELECT z, bld FROM zones WHERE uid=?').bind(c.chief).all()).results || []) {
+        let d = {}; try { d = JSON.parse(x.bld || '{}') || {}; } catch (e) {}
+        const o = {}; for (const k of ['aero', 'port']) if ((d[k] | 0) > 0) o[k] = d[k] | 0;
+        if (Object.keys(o).length) b[x.z] = o;
+      }
+      return json({ b });
     }
     // motifs choisis par les chefs pour leur territoire
     if (p === '/api/x/pats' && req.method === 'GET') {
