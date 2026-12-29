@@ -15,7 +15,8 @@ function artBad(t) {
   return new Set(w).size < 10 ? 'Écris de vraies phrases : ton article répète toujours la même chose.' : '';
 }
 
-const PATS = ['ray', 'pts', 'dam', 'che', 'vag', 'los', 'bri', 'eca', 'cro', 'eto', 'ecl', 'lys', 'cou'];
+const PATS = ['ray', 'pts', 'dam', 'che', 'vag', 'los', 'bri', 'eca', 'cro', 'eto', 'ecl', 'lys', 'cou',
+  'hor', 'ver', 'gri', 'pet', 'plu', 'ann', 'tri', 'pav', 'hex', 'tar', 'spi', 'cam', 'lab', 'fle', 'coe', 'lun', 'tre', 'pat', 'anc', 'neg', 'sol', 'feu', 'epe', 'bou', 'ato', 'cra', 'dia'];
 
 let ready = null;
 function tables(db) {
