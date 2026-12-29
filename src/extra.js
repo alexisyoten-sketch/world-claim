@@ -1,5 +1,6 @@
 // Petits ajouts au serveur : votes et réponses sur les commentaires de la presse, journaux payants, bio des joueurs, missions du pays, grades.
 // Le reste du jeu passe, sans changement, par le serveur principal (reçu ici sous le nom « core »).
+import { TERR, terrGet, terrPost } from './terr.js';
 const json = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
 const BIO_MAX = 160, BIO_WAIT = 4000, DAY = 86400000;
 const LOGO = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+=*)$/, LOGO_MAX = 40000;
@@ -140,6 +141,10 @@ export async function extra(req, env, core) {
       const g = await env.DB.prepare('SELECT pts FROM pgrade WHERE uid=?').bind(uid).first();
       return json({ bio: (x && x.bio) || '', mod: me.mod, g: g ? g.pts : 0 });
     }
+    if (p === '/api/x/terr' && req.method === 'GET') {
+      const me = await who(req, core); if (!me) return json({ error: 'Connecte-toi.' }, 401);
+      return await terrGet(env.DB, me);
+    }
     // aéroports et ports du pays, utilisables par ses citoyens
     if (p === '/api/x/natb' && req.method === 'GET') {
       const me = await who(req, core); if (!me) return json({ error: 'Connecte-toi.' }, 401);
@@ -179,7 +184,7 @@ export async function extra(req, env, core) {
       return json({ list: q.results || [], cash: c ? c.amt : 0, n: c ? c.n : 0 });
     }
     if (req.method !== 'POST') return json({ error: 'Introuvable' }, 404);
-    if (!['/api/x/comvote', '/api/x/reply', '/api/x/bio', '/api/x/biodel', '/api/x/paperprice', '/api/x/papersub', '/api/x/papercash', '/api/x/paperlogo', '/api/x/logomod', '/api/x/missnew', '/api/x/missgive', '/api/x/missend', '/api/x/missbox', '/api/x/grade', '/api/x/artedit', '/api/x/pat'].includes(p)) return json({ error: 'Introuvable' }, 404);
+    if (!['/api/x/comvote', '/api/x/reply', '/api/x/bio', '/api/x/biodel', '/api/x/paperprice', '/api/x/papersub', '/api/x/papercash', '/api/x/paperlogo', '/api/x/logomod', '/api/x/missnew', '/api/x/missgive', '/api/x/missend', '/api/x/missbox', '/api/x/grade', '/api/x/artedit', '/api/x/pat', ...TERR].includes(p)) return json({ error: 'Introuvable' }, 404);
     const raw = await req.text(); if (raw.length > (p === '/api/x/paperlogo' ? LOGO_MAX + 200 : p === '/api/x/artedit' ? 9000 : 2000)) return json({ error: 'Trop long.' }, 413);
     let b; try { b = JSON.parse(raw); } catch (e) { b = null; }
     if (!b || typeof b !== 'object') return json({ error: 'Demande invalide.' }, 400);
@@ -188,6 +193,7 @@ export async function extra(req, env, core) {
     if (!u || u.banned) return json({ error: 'Action impossible.' }, 403);
     await tables(env.DB);
 
+    if (TERR.includes(p)) return await terrPost(env.DB, me, p, b);
     if (p === '/api/x/missnew') {
       const n = Number(b.n), pay = Number(b.pay), now = Date.now();
       if (!MKIND.includes(b.k) || !Number.isInteger(n) || n < 1 || n > 1000000) return json({ error: 'Quantité non valide.' }, 400);
