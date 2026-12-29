@@ -818,7 +818,7 @@ document.addEventListener('click',e=>{if(!e.target.closest('#reset-game'))return
 document.addEventListener('click',e=>{if(!e.target.closest('#logopick')&&!e.target.closest('#brand'))$('#logopick').hidden=true});
 setLogo(logoK);
 /* ---------- mise à jour du jeu pour les joueurs déjà connectés ---------- */
-const WCVER='4ec9675bdf';let verNew=false,verHid=0;
+const WCVER='955f62cff9';let verNew=false,verHid=0;
 async function verReload(){try{await Promise.race([pushSave(),new Promise(r=>setTimeout(r,2500))])}catch(e){}location.reload()}
 async function verCheck(){if(verNew||!/^https?:$/.test(location.protocol))return;try{const r=await fetch('/version.json',{cache:'no-store'});if(!r.ok)return;const d=await r.json();if(!d.v||d.v===WCVER)return;
  try{if(sessionStorage.getItem('wc-ver')===d.v)return}catch(e){}verNew=d.v;const b=document.createElement('div');b.id='verb';b.setAttribute('role','status');b.innerHTML='<span><b>Nouvelle version du jeu</b><small>Ta partie est sauvegardée.</small></span><button class="btn pri" id="ver-go">Mettre à jour</button>';document.body.appendChild(b);$('#ver-go').onclick=e=>{e.target.disabled=true;verGo()}}catch(e){}}
@@ -4019,6 +4019,7 @@ function qcFill(end){if(!QC)return;const l=$('#qcl');if(!l)return;const h=QC.t==
 function qcBtn(){const b=$('#qcb'),p=$('#pqc');const n=qcUn(),h=I('chat')+(n?`<i class="nbadge">${n>99?'99+':n}</i>`:'');for(const e of [b,p])if(e){if(e._h!==h){e._h=h;e.innerHTML=h}}if(p)p.hidden=!MP||view==='chat';if(b)b.hidden=!MP}
 setInterval(()=>{if(QC&&view==='chat')qcClose();qcFill();qcBtn()},700);
 document.addEventListener('click',e=>{const u=e.target.closest('[data-qcu]');if(u){qcOpen('dm',u.dataset.qcu);return}const b=e.target.closest('[data-qc]');if(!b)return;const k=b.dataset.qc;if(k==='x')qcClose();else if(k==='t'){if(QC)qcClose();else qcOpen(mpDmUnreadTot()?'dm':'monde')}else qcOpen(k)});
+document.addEventListener('click',e=>{const w=e.target.closest('#qc [data-whou]');if(w)mpWho(w.dataset.whou)});
 document.addEventListener('input',e=>{if(e.target.id==='qc-q'&&QC){QC.q=e.target.value;qcFill()}});
 document.addEventListener('submit',async e=>{if(e.target.id!=='qcf')return;e.preventDefault();const i=$('#qc-i'),v=i.value.trim();if(!v||!QC)return;i.value='';if(QC.t==='dm')await mpDmSend(QC.u,v);else await mpSend(v,QC.t);setTimeout(()=>qcFill(1),300)});
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&QC&&$('#modal').hidden){e.stopPropagation();qcClose()}},true);
