@@ -118,8 +118,8 @@ export async function extra(req, env, core) {
     const raw = await req.text(); let b = null; try { b = JSON.parse(raw); } catch (e) {}
     if (b && p === '/api/press/article') { const e = artBad(b.body); if (e) return json({ error: e }, 400); }
     if (b && p === '/api/market/list' && Object.hasOwn(PRIX, b.k)) {
-      const lo = Math.ceil(PRIX[b.k] * .7), v = Number(b.p); // un minimum, pas de maximum
-      if (!Number.isSafeInteger(v) || v < lo) return json({ error: `Prix trop bas : le minimum est ${lo} $.` }, 400);
+      const v = Number(b.p); // prix libre, en dollars entiers
+      if (!Number.isSafeInteger(v) || v < 1) return json({ error: 'Le prix doit être d’au moins 1 $.' }, 400);
     }
     const h = new Headers(req.headers); h.delete('content-length');
     return core(new Request(req.url, { method: 'POST', headers: h, body: raw }));
