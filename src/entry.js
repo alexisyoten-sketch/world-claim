@@ -8,6 +8,6 @@ export default {
   fetch(req, env, ctx) {
     const core = r => main.fetch(r, env, ctx);
     const p = new URL(req.url).pathname;
-    return p === '/api/press' || p === '/api/press/article' || p === '/api/market/list' || p.startsWith('/api/x/') ? extra(req, env, core) : core(req);
+    return p === '/api/press' || p === '/api/press/article' || p === '/api/market/list' || (p === '/api/chat' && req.method === 'POST') || p.startsWith('/api/x/') ? extra(req, env, core) : core(req);
   },
 };
