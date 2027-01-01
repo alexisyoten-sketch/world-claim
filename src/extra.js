@@ -1,7 +1,7 @@
 // Petits ajouts au serveur : votes et réponses sur les commentaires de la presse, journaux payants, bio des joueurs, missions du pays, grades.
 // Le reste du jeu passe, sans changement, par le serveur principal (reçu ici sous le nom « core »).
 import { adminGet, bioReport, touch } from './admin.js';
-import { chatPost, muteGet, mutePost } from './mod.js';
+import { chatPost, chatGet, chatReset, muteGet, mutePost } from './mod.js';
 import { TERR, terrGet, terrPost } from './terr.js';
 const json = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
 const BIO_MAX = 160, BIO_WAIT = 4000, DAY = 86400000;
@@ -46,9 +46,16 @@ function tables(db) {
 }
 
 // Qui parle ? On le demande au serveur principal, avec la même connexion que le joueur.
+// pour les simples lectures, on retient une minute qui est connecté : sinon chaque demande relit toute la presse
+const WHO = new Map();
 async function who(req, core) {
-  const h = new Headers();
-  for (const k of ['authorization', 'cookie', 'cf-connecting-ip', 'user-agent']) { const v = req.headers.get(k); if (v) h.set(k, v); }
+  const h = new Headers(); let key = '';
+  for (const k of ['authorization', 'cookie', 'cf-connecting-ip', 'user-agent']) { const v = req.headers.get(k); if (v) h.set(k, v); key += (v || '') + '\n'; }
+  const get = req.method === 'GET', c = get && WHO.get(key); if (c && Date.now() - c.t < 60000) return c.me;
+  const me = await who0(req, core, h); if (get && me) { if (WHO.size > 3000) WHO.clear(); WHO.set(key, { t: Date.now(), me }); }
+  return me;
+}
+async function who0(req, core, h) {
   const r = await core(new Request(new URL('/api/press', req.url), { headers: h }));
   if (!r.ok) return null;
   const d = await r.json().catch(() => null);
@@ -129,6 +136,7 @@ async function pressWithVotes(req, env, core) {
 export async function extra(req, env, core) {
   const url = new URL(req.url), p = url.pathname;
   if (p === '/api/press' && req.method === 'GET') return pressWithVotes(req, env, core);
+  if (p === '/api/chat' && req.method === 'GET') return chatGet(req, env, core);
   if (p === '/api/chat' && req.method === 'POST') return chatPost(req, env, core, who);
   if (req.method === 'POST' && (p === '/api/market/list' || p === '/api/press/article')) {
     const raw = await req.text(); let b = null; try { b = JSON.parse(raw); } catch (e) {}
@@ -212,7 +220,7 @@ export async function extra(req, env, core) {
       return json({ list: q.results || [], cash: c ? c.amt : 0, n: c ? c.n : 0 });
     }
     if (req.method !== 'POST') return json({ error: 'Introuvable' }, 404);
-    if (!['/api/x/comvote', '/api/x/reply', '/api/x/bio', '/api/x/biodel', '/api/x/paperprice', '/api/x/papersub', '/api/x/papercash', '/api/x/paperlogo', '/api/x/logomod', '/api/x/missnew', '/api/x/missgive', '/api/x/missend', '/api/x/missbox', '/api/x/grade', '/api/x/artedit', '/api/x/pat', '/api/x/cap', '/api/x/mute', '/api/x/an', '/api/x/biorep', '/api/x/biorepok', ...TERR].includes(p)) return json({ error: 'Introuvable' }, 404);
+    if (!['/api/x/comvote', '/api/x/reply', '/api/x/bio', '/api/x/biodel', '/api/x/paperprice', '/api/x/papersub', '/api/x/papercash', '/api/x/paperlogo', '/api/x/logomod', '/api/x/missnew', '/api/x/missgive', '/api/x/missend', '/api/x/missbox', '/api/x/grade', '/api/x/artedit', '/api/x/pat', '/api/x/cap', '/api/x/mute', '/api/x/chatreset', '/api/x/an', '/api/x/biorep', '/api/x/biorepok', ...TERR].includes(p)) return json({ error: 'Introuvable' }, 404);
     const raw = await req.text(); if (raw.length > (p === '/api/x/paperlogo' ? LOGO_MAX + 200 : p === '/api/x/artedit' ? 9000 : 2000)) return json({ error: 'Trop long.' }, 413);
     let b; try { b = JSON.parse(raw); } catch (e) { b = null; }
     if (!b || typeof b !== 'object') return json({ error: 'Demande invalide.' }, 400);
@@ -223,6 +231,7 @@ export async function extra(req, env, core) {
 
     if (p === '/api/x/biorep' || p === '/api/x/biorepok') return await bioReport(env.DB, me, p, b);
     if (p === '/api/x/an') return await newYear(env.DB, me, true);
+    if (p === '/api/x/chatreset') return await chatReset(req, env, core, me);
     if (p === '/api/x/mute') return await mutePost(req, env, core, me, b);
     if (TERR.includes(p)) return await terrPost(env.DB, me, p, b);
     if (p === '/api/x/missnew') {

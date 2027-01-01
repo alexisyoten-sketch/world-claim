@@ -28,6 +28,8 @@ export function calm(t) {
   if (L.length >= 12 && up / L.length > .7) { t = t.toLowerCase(); t = t.replace(/\p{L}/u, c => c.toUpperCase()); }
   return t;
 }
+// accents empilés, caractères invisibles et sens d'écriture inversé : ils cassent l'affichage du chat
+export const clean = t => t.replace(/(\p{M}{2})\p{M}+/gu, '$1').replace(/[\u0000-\u001f\u007f\u200b\u200e\u200f\u2028-\u202e\u2060-\u2069\ufeff]+/g, ' ');
 export const badLink = t => (t.match(LINK) || []).some(x => !OURS.test(x));
 
 // une faute de plus : à la 3e en une heure, muet 10 min, puis 1 h, puis 24 h si ça recommence dans la semaine
@@ -47,7 +49,7 @@ export async function chatPost(req, env, core, who) {
   const pass = body => { const h = new Headers(req.headers); h.delete('content-length'); return core(new Request(req.url, { method: 'POST', headers: h, body })); };
   if (!b || typeof b.txt !== 'string') return pass(raw);
   let me = null; try { me = await who(req, core); } catch (e) {} if (!me) return pass(raw);
-  const db = env.DB; let txt = b.txt;
+  const db = env.DB; let txt = b.txt = clean(b.txt);
   try {
     await tables(db); const m = await muteOf(db, me.uid); if (m) return muted(m);
     if (!me.mod) {
@@ -94,4 +96,26 @@ export async function mutePost(req, env, core, me, b) {
     for (const c of (await db.prepare("SELECT id FROM chat WHERE uid=? AND ch='monde' AND t>? ORDER BY id DESC LIMIT 25").bind(uid, Date.now() - HOUR).all()).results || []) if ((await core(new Request(new URL('/api/mod/chatdel', req.url), { method: 'POST', headers: h, body: JSON.stringify({ id: c.id }) }))).ok) n++;
   }
   return json({ ok: true, wiped: n });
+}
+
+// remise à zéro du chat mondial : les messages d'avant le repère ne sont plus montrés, mais restent dans la base
+let CUT = null;
+const lastId = db => db.prepare("SELECT IFNULL(MAX(id),0) i FROM chat").first();
+async function cut(db) {
+  if (CUT && Date.now() - CUT.t < 15000) return CUT.i;
+  await db.prepare('CREATE TABLE IF NOT EXISTS pchat0 (k INTEGER PRIMARY KEY, i INTEGER, t INTEGER)').run();
+  let x = await db.prepare('SELECT i FROM pchat0 WHERE k=1').first();
+  if (!x) { await db.prepare('INSERT OR IGNORE INTO pchat0 (k,i,t) VALUES (1,?,?)').bind((await lastId(db)).i, Date.now()).run(); x = await db.prepare('SELECT i FROM pchat0 WHERE k=1').first(); }
+  CUT = { i: x.i, t: Date.now() }; return x.i;
+}
+export async function chatGet(req, env, core) {
+  const r = await core(req); if (!r.ok) return r; const copy = r.clone();
+  try { const d = await r.json(), c = await cut(env.DB); d.msgs = (d.msgs || []).filter(m => m.ch === 'fac' || m.ch === 'par' || m.id > c); d.cut = c; return json(d); } catch (e) { return copy; }
+}
+export async function chatReset(req, env, core, me) {
+  if (!me.mod) return json({ error: 'Réservé à l’admin.' }, 403);
+  const h = new Headers(); for (const k of ['authorization', 'cookie', 'cf-connecting-ip', 'user-agent']) { const v = req.headers.get(k); if (v) h.set(k, v); }
+  const r = await core(new Request(new URL('/api/mod', req.url), { headers: h })), d = r.ok ? await r.json().catch(() => null) : null; if (!d || d.role !== 'admin') return json({ error: 'Réservé à l’admin.' }, 403);
+  await cut(env.DB); const i = (await lastId(env.DB)).i; await env.DB.prepare('UPDATE pchat0 SET i=?, t=? WHERE k=1').bind(i, Date.now()).run(); CUT = { i, t: Date.now() };
+  return json({ ok: true });
 }
