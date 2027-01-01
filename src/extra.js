@@ -65,6 +65,18 @@ async function mClose(db, m) {
 }
 const country = (db, uid) => db.prepare('SELECT chief, st FROM members WHERE uid=?').bind(uid).first();
 
+// Nouvel An 2027 : un cadeau par joueur, jusqu'au 3 janvier à minuit (heure de Paris)
+const AN = { t0: Date.parse('2026-12-31T23:00:00Z'), t1: Date.parse('2027-01-03T23:00:00Z'), r: { money: 5000, wheat: 600, iron: 80, s: 27, gold: 27 } };
+let anReady = null;
+const anTable = db => anReady || (anReady = db.prepare('CREATE TABLE IF NOT EXISTS pan27 (uid TEXT PRIMARY KEY, t INTEGER)').run().catch(e => { anReady = null; throw e; }));
+async function newYear(db, me, post) {
+  await anTable(db); const now = Date.now();
+  if (!post) return json({ got: !!await db.prepare('SELECT uid FROM pan27 WHERE uid=?').bind(me.uid).first(), r: AN.r });
+  if (now < AN.t0 || now >= AN.t1) return json({ error: 'Le cadeau du Nouvel An est terminé.' }, 400);
+  const w = await db.prepare('INSERT OR IGNORE INTO pan27 (uid,t) VALUES (?,?)').bind(me.uid, now).run();
+  return w.meta && w.meta.changes ? json({ r: AN.r }) : json({ error: 'Tu as déjà ouvert ton cadeau.' }, 409);
+}
+
 // une déclaration de guerre sans assez de soutiens s'annule au bout de 24 h
 let warT = 0;
 async function warSweep(db) {
@@ -143,6 +155,10 @@ export async function extra(req, env, core) {
       const g = await env.DB.prepare('SELECT pts FROM pgrade WHERE uid=?').bind(uid).first();
       return json({ bio: (x && x.bio) || '', mod: me.mod, g: g ? g.pts : 0 });
     }
+    if (p === '/api/x/an' && req.method === 'GET') {
+      const me = await who(req, core); if (!me) return json({ error: 'Connecte-toi.' }, 401);
+      return await newYear(env.DB, me, false);
+    }
     if (p === '/api/x/mute' && req.method === 'GET') {
       const me = await who(req, core); if (!me) return json({ error: 'Connecte-toi.' }, 401);
       return await muteGet(env, me);
@@ -190,7 +206,7 @@ export async function extra(req, env, core) {
       return json({ list: q.results || [], cash: c ? c.amt : 0, n: c ? c.n : 0 });
     }
     if (req.method !== 'POST') return json({ error: 'Introuvable' }, 404);
-    if (!['/api/x/comvote', '/api/x/reply', '/api/x/bio', '/api/x/biodel', '/api/x/paperprice', '/api/x/papersub', '/api/x/papercash', '/api/x/paperlogo', '/api/x/logomod', '/api/x/missnew', '/api/x/missgive', '/api/x/missend', '/api/x/missbox', '/api/x/grade', '/api/x/artedit', '/api/x/pat', '/api/x/mute', ...TERR].includes(p)) return json({ error: 'Introuvable' }, 404);
+    if (!['/api/x/comvote', '/api/x/reply', '/api/x/bio', '/api/x/biodel', '/api/x/paperprice', '/api/x/papersub', '/api/x/papercash', '/api/x/paperlogo', '/api/x/logomod', '/api/x/missnew', '/api/x/missgive', '/api/x/missend', '/api/x/missbox', '/api/x/grade', '/api/x/artedit', '/api/x/pat', '/api/x/mute', '/api/x/an', ...TERR].includes(p)) return json({ error: 'Introuvable' }, 404);
     const raw = await req.text(); if (raw.length > (p === '/api/x/paperlogo' ? LOGO_MAX + 200 : p === '/api/x/artedit' ? 9000 : 2000)) return json({ error: 'Trop long.' }, 413);
     let b; try { b = JSON.parse(raw); } catch (e) { b = null; }
     if (!b || typeof b !== 'object') return json({ error: 'Demande invalide.' }, 400);
@@ -199,6 +215,7 @@ export async function extra(req, env, core) {
     if (!u || u.banned) return json({ error: 'Action impossible.' }, 403);
     await tables(env.DB);
 
+    if (p === '/api/x/an') return await newYear(env.DB, me, true);
     if (p === '/api/x/mute') return await mutePost(req, env, core, me, b);
     if (TERR.includes(p)) return await terrPost(env.DB, me, p, b);
     if (p === '/api/x/missnew') {
