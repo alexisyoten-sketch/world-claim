@@ -39,6 +39,7 @@ function tables(db) {
     await db.prepare('CREATE TABLE IF NOT EXISTS pmbox (uid TEXT, k TEXT, amt INTEGER, PRIMARY KEY (uid, k))').run();
     await db.prepare('CREATE TABLE IF NOT EXISTS pedit (aid INTEGER PRIMARY KEY, t INTEGER)').run();
     await db.prepare('CREATE TABLE IF NOT EXISTS ppat (uid TEXT PRIMARY KEY, pat TEXT)').run();
+    await db.prepare('CREATE TABLE IF NOT EXISTS pcap (uid TEXT PRIMARY KEY, z INTEGER)').run();
     await db.prepare('CREATE TABLE IF NOT EXISTS pgrade (uid TEXT PRIMARY KEY, pts INTEGER)').run();
   })().catch(e => { ready = null; throw e; });
   return ready;
@@ -186,7 +187,9 @@ export async function extra(req, env, core) {
       const me = await who(req, core); if (!me) return json({ error: 'Connecte-toi.' }, 401);
       await tables(env.DB); const o = {};
       for (const x of (await env.DB.prepare("SELECT uid, pat FROM ppat WHERE pat<>'' LIMIT 2000").all()).results || []) o[x.uid] = x.pat;
-      return json({ pats: o });
+      const caps = {}; // capitales encore tenues par leur pays
+      for (const x of (await env.DB.prepare('SELECT c.uid, c.z FROM pcap c JOIN zones z ON z.z=c.z AND z.uid=c.uid LIMIT 2000').all()).results || []) caps[x.uid] = x.z;
+      return json({ pats: o, caps });
     }
     if (p === '/api/x/miss' && req.method === 'GET') {
       const me = await who(req, core); if (!me) return json({ error: 'Connecte-toi.' }, 401);
@@ -209,7 +212,7 @@ export async function extra(req, env, core) {
       return json({ list: q.results || [], cash: c ? c.amt : 0, n: c ? c.n : 0 });
     }
     if (req.method !== 'POST') return json({ error: 'Introuvable' }, 404);
-    if (!['/api/x/comvote', '/api/x/reply', '/api/x/bio', '/api/x/biodel', '/api/x/paperprice', '/api/x/papersub', '/api/x/papercash', '/api/x/paperlogo', '/api/x/logomod', '/api/x/missnew', '/api/x/missgive', '/api/x/missend', '/api/x/missbox', '/api/x/grade', '/api/x/artedit', '/api/x/pat', '/api/x/mute', '/api/x/an', '/api/x/biorep', '/api/x/biorepok', ...TERR].includes(p)) return json({ error: 'Introuvable' }, 404);
+    if (!['/api/x/comvote', '/api/x/reply', '/api/x/bio', '/api/x/biodel', '/api/x/paperprice', '/api/x/papersub', '/api/x/papercash', '/api/x/paperlogo', '/api/x/logomod', '/api/x/missnew', '/api/x/missgive', '/api/x/missend', '/api/x/missbox', '/api/x/grade', '/api/x/artedit', '/api/x/pat', '/api/x/cap', '/api/x/mute', '/api/x/an', '/api/x/biorep', '/api/x/biorepok', ...TERR].includes(p)) return json({ error: 'Introuvable' }, 404);
     const raw = await req.text(); if (raw.length > (p === '/api/x/paperlogo' ? LOGO_MAX + 200 : p === '/api/x/artedit' ? 9000 : 2000)) return json({ error: 'Trop long.' }, 413);
     let b; try { b = JSON.parse(raw); } catch (e) { b = null; }
     if (!b || typeof b !== 'object') return json({ error: 'Demande invalide.' }, 400);
@@ -258,6 +261,12 @@ export async function extra(req, env, core) {
         if (w.meta && w.meta.changes) got[x.k] = x.amt;
       }
       return json({ got });
+    }
+    if (p === '/api/x/cap') {
+      const z = Number(b.z), r = Number.isInteger(z) ? await env.DB.prepare('SELECT uid FROM zones WHERE z=?').bind(z).first() : null;
+      if (!r || String(r.uid) !== me.uid) return json({ error: 'Cette région n’est pas à toi.' }, 400);
+      await env.DB.prepare('INSERT INTO pcap (uid,z) VALUES (?,?) ON CONFLICT(uid) DO UPDATE SET z=excluded.z').bind(me.uid, z).run();
+      return json({ ok: true });
     }
     if (p === '/api/x/pat') {
       const v = String(b.pat || ''); if (v && !PATS.includes(v)) return json({ error: 'Motif inconnu.' }, 400);
