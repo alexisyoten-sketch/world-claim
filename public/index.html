@@ -827,7 +827,7 @@ document.addEventListener('click',e=>{if(!e.target.closest('#reset-game'))return
 document.addEventListener('click',e=>{if(!e.target.closest('#logopick')&&!e.target.closest('#brand'))$('#logopick').hidden=true});
 setLogo(logoK);
 /* ---------- mise à jour du jeu pour les joueurs déjà connectés ---------- */
-const WCVER='0d410af1f0';let verNew=false,verHid=0;
+const WCVER='75676c13f8';let verNew=false,verHid=0;
 async function verReload(){try{await Promise.race([pushSave(),new Promise(r=>setTimeout(r,2500))])}catch(e){}location.reload()}
 async function verCheck(){if(verNew||!/^https?:$/.test(location.protocol))return;try{const r=await fetch('/version.json',{cache:'no-store'});if(!r.ok)return;const d=await r.json();if(!d.v||d.v===WCVER)return;
  try{if(sessionStorage.getItem('wc-ver')===d.v)return}catch(e){}verNew=d.v;const b=document.createElement('div');b.id='verb';b.setAttribute('role','status');b.innerHTML='<span><b>Nouvelle version du jeu</b><small>Ta partie est sauvegardée.</small></span><button class="btn pri" id="ver-go">Mettre à jour</button>';document.body.appendChild(b);$('#ver-go').onclick=e=>{e.target.disabled=true;verGo()}}catch(e){}}
@@ -1233,7 +1233,7 @@ function draw(){
   const p=zoneXY[B.z];const r=11/k;ctx.beginPath();ctx.arc(p[0],p[1],r,0,7);ctx.fillStyle='#ff5a5a';ctx.fill();ctx.lineWidth=2/k;ctx.strokeStyle='#fff';ctx.stroke();ctx.beginPath();ctx.moveTo(p[0]-r*.5,p[1]-r*.5);ctx.lineTo(p[0]+r*.5,p[1]+r*.5);ctx.moveTo(p[0]+r*.5,p[1]-r*.5);ctx.lineTo(p[0]-r*.5,p[1]+r*.5);ctx.stroke();ctx.beginPath();ctx.arc(p[0],p[1],r*1.6,-Math.PI/2,-Math.PI/2+clamp((state.t-B.t0)/BMAX,0,1)*Math.PI*2);ctx.strokeStyle='#ff5a5a';ctx.lineWidth=2.5/k;ctx.stroke();try{drawClash(B,k)}catch(e){}ctx.setTransform(dpr*k,0,0,dpr*k,dpr*tr.x,dpr*tr.y);dirty=true}
  drawCaps(k);
  // movements
- drawForts(k);{const ga=ctx.globalAlpha;ctx.globalAlpha=1;drawBuildings(k);drawPorts(k);drawAeros(k);drawMyBadge(k);try{drawHlp(k)}catch(e){}ctx.globalAlpha=ga;drawBldF(k);ctx.setTransform(dpr*k,0,0,dpr*k,dpr*tr.x,dpr*tr.y)}animNeed=(pickOn&&!state.rm)||!!state.trip||FXL.length>0||!!(state.msl&&state.msl.length);
+ /* fortifications : jamais dessinées sur la carte */{const ga=ctx.globalAlpha;ctx.globalAlpha=1;drawBuildings(k);drawPorts(k);drawAeros(k);drawMyBadge(k);try{drawHlp(k)}catch(e){}ctx.globalAlpha=ga;drawBldF(k);ctx.setTransform(dpr*k,0,0,dpr*k,dpr*tr.x,dpr*tr.y)}animNeed=(pickOn&&!state.rm)||!!state.trip||FXL.length>0||!!(state.msl&&state.msl.length);
  for(let m of state.mv){if(!seeMv(m))continue;animNeed=true;const LW=m.mode==='avion'||m.mode==='bateau'?null:mvWay(m);if(!LW&&m.mode!=='avion'&&m.mode!=='bateau')m={...m,mode:'bateau',lm:m.mode||'pied'};const a=airPt(m.from,m),b=airPt(m.to,m);const p=clamp((state.t-m.t0)/(m.t1-m.t0),0,1);
   const col=m.own==='P'?ownerColor('P'):ownerColor(m.own);const air=m.mode==='avion';
   if(m.mode==='bateau'){const R=seaRoute(m);if(!R)continue;flow(k,col,()=>{ctx.moveTo(R[0][0],R[0][1]);for(let j=1;j<R.length;j++)ctx.lineTo(R[j][0],R[j][1])});const P=routeAt(R,p);{let Lt=0,L0=0,L1=0;for(let j=1;j<R.length;j++){Lt+=Math.hypot(R[j][0]-R[j-1][0],R[j][1]-R[j-1][1]);if(j===R.i0)L0=Lt;if(j===R.i1)L1=Lt}const at=p*Lt,foot={...m,mode:m.lm||'pied'};
@@ -2462,17 +2462,6 @@ function drawWire(B,k){const L=frontLines(B);if(!L.length)return;ctx.save();ctx.
   ctx.strokeStyle='rgba(20,20,22,.8)';ctx.lineWidth=2.6;ctx.stroke();ctx.strokeStyle='#d5dade';ctx.lineWidth=1.2;ctx.stroke()}
  ctx.restore()}
 let WARPAT=null;function warPat(){if(WARPAT)return WARPAT;const c=document.createElement('canvas');c.width=c.height=14;const g=c.getContext('2d');g.strokeStyle='rgba(255,50,50,.9)';g.lineWidth=2;g.beginPath();g.moveTo(-2,16);g.lineTo(16,-2);g.moveTo(-9,9);g.lineTo(9,-9);g.moveTo(5,23);g.lineTo(23,5);g.stroke();WARPAT=ctx.createPattern(c,'repeat');return WARPAT}
-function drawForts(k){const rel=k/fitK;const fa=clamp((rel-1.6)/1.2,0,1);if(fa<=.02)return;
- for(const key in state.bld){const i=+key;const l=Math.min(5,(state.bld[key]||{}).fort||0);if(!l||!usSide(state.owner[i]))continue;const bb=bbox[i];if(!bb)continue;
-  const sx0=bb[0][0]*k+tr.x,sy0=bb[0][1]*k+tr.y,sx1=bb[1][0]*k+tr.x,sy1=bb[1][1]*k+tr.y;if(sx1<-20||sy1<-20||sx0>Wd+20||sy0>Ht+20)continue;
-  const P2=paths[i];ctx.save();ctx.globalAlpha=fa;ctx.lineJoin='round';ctx.lineCap='butt';const u=1/k;
-  if(l===1){ctx.setLineDash([5*u,3.5*u]);ctx.lineWidth=2.4*u;ctx.strokeStyle='#a47148';ctx.stroke(P2)}
-  else if(l===2){ctx.lineWidth=2.6*u;ctx.strokeStyle='#7a4e25';ctx.stroke(P2);ctx.setLineDash([1.6*u,3.4*u]);ctx.lineWidth=6.5*u;ctx.strokeStyle='#a47148';ctx.stroke(P2)}
-  else if(l===3){ctx.lineWidth=5.5*u;ctx.strokeStyle='#5e5a53';ctx.stroke(P2);ctx.lineWidth=2*u;ctx.strokeStyle='#bdb6a8';ctx.stroke(P2)}
-  else{const big=l===5;if(big){ctx.shadowColor='rgba(233,196,106,.7)';ctx.shadowBlur=10}ctx.lineWidth=(big?9:7)*u;ctx.strokeStyle=big?'#4a4640':'#5f5b55';ctx.stroke(P2);ctx.shadowBlur=0;
-   ctx.setLineDash([3.2*u,2.8*u]);ctx.lineWidth=(big?12.5:10)*u;ctx.strokeStyle=big?'#8f887b':'#7d786f';ctx.stroke(P2);ctx.setLineDash([]);ctx.lineWidth=2*u;ctx.strokeStyle=big?'#e9c46a':'#cfc8bb';ctx.stroke(P2);
-   if(big){for(const pt of ringPts(i)){ctx.beginPath();ctx.arc(pt[0],pt[1],6.5*u,0,7);ctx.fillStyle='#4a4640';ctx.fill();ctx.lineWidth=2*u;ctx.strokeStyle='#e9c46a';ctx.stroke();ctx.beginPath();ctx.arc(pt[0],pt[1],3*u,0,7);ctx.fillStyle='#8f887b';ctx.fill()}}}
-  ctx.restore()}}
 /* ---- routes maritimes ---- */
 const ROUTES=new Map();
 // détroits et canaux trop fins pour la grille : on les ouvre (longitude, latitude)
@@ -2610,11 +2599,11 @@ function drawAeros(k){if(k/fitK<9)return;ctx.save();ctx.setTransform(dpr,0,0,dpr
   else{ctx.font='800 9px Sora,sans-serif';ctx.fillStyle='#f3e6d8';ctx.beginPath();ctx.arc(X+9,Y-9,6,0,7);ctx.fill();ctx.fillStyle='#0a222a';ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(String(l),X+9,Y-8.6);ctx.textAlign='left';ctx.textBaseline='alphabetic'}}
  ctx.restore()}
 // 0 à 1 : la rangée de bâtiments de cette zone est-elle affichée à ce zoom ?
-function bldRow(i,k){if(k/fitK<2.2||!canSee(i))return 0;const n=zoneItems(i).filter(it=>it.k!=='port'&&it.k!=='aero').length+(state.ent&&i===state.home?1:0);return n?clamp(((bbox[i][1][0]-bbox[i][0][0])*k-140)/60,0,1):0}
+function bldRow(i,k){if(k/fitK<2.2||!canSee(i))return 0;const n=zoneItems(i).filter(it=>it.k!=='port'&&it.k!=='aero'&&(it.k!=='fort'||it.q)).length+(state.ent&&i===state.home?1:0);return n?clamp(((bbox[i][1][0]-bbox[i][0][0])*k-140)/60,0,1):0}
 function drawBuildings(k){badges=[];const rel=k/fitK;if(rel<2.2)return;
  const zs=new Set([...Object.keys(state.bld),...state.cq.map(q=>String(q.z))]);ctx.save();ctx.setTransform(dpr,0,0,dpr,0,0);
  if(state.ent&&state.home!=null)zs.add(String(state.home));
- for(const key of zs){const i=+key;if(!canSee(i))continue;const items=zoneItems(i).filter(it=>it.k!=='port'&&it.k!=='aero');if(state.ent&&i===state.home)items.push({k:'ent',l:state.ent.l,q:null});if(!items.length)continue;
+ for(const key of zs){const i=+key;if(!canSee(i))continue;const items=zoneItems(i).filter(it=>it.k!=='port'&&it.k!=='aero'&&(it.k!=='fort'||it.q));if(state.ent&&i===state.home)items.push({k:'ent',l:state.ent.l,q:null});if(!items.length)continue;
   const bw=Math.max(bbox[i][1][0]-bbox[i][0][0],bbox[i][1][1]-bbox[i][0][1])*k;const za=clamp((bw-140)/60,0,1);if(za<=0.02)continue;ctx.globalAlpha=za;
   const p=zoneXY[i];const sz=28,gap=6,n=items.length,W2=n*sz+(n-1)*gap;const cx=p[0]*k+tr.x,y=p[1]*k+tr.y-32;if(cx<-W2||y<-40||cx>Wd+W2||y>Ht+40)continue;
   const o=state.owner[i];const col=o?ownerColor(o):'#8e9aad';const x0=cx-W2/2;
