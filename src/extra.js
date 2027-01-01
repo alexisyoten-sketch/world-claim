@@ -1,5 +1,6 @@
 // Petits ajouts au serveur : votes et réponses sur les commentaires de la presse, journaux payants, bio des joueurs, missions du pays, grades.
 // Le reste du jeu passe, sans changement, par le serveur principal (reçu ici sous le nom « core »).
+import { adminGet, bioReport, touch } from './admin.js';
 import { chatPost, muteGet, mutePost } from './mod.js';
 import { TERR, terrGet, terrPost } from './terr.js';
 const json = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
@@ -155,6 +156,7 @@ export async function extra(req, env, core) {
       const g = await env.DB.prepare('SELECT pts FROM pgrade WHERE uid=?').bind(uid).first();
       return json({ bio: (x && x.bio) || '', mod: me.mod, g: g ? g.pts : 0 });
     }
+    if (req.method === 'GET' && ['/api/x/pstats', '/api/x/pdb', '/api/x/bioreps'].includes(p)) return await adminGet(req, env, core, p, url);
     if (p === '/api/x/an' && req.method === 'GET') {
       const me = await who(req, core); if (!me) return json({ error: 'Connecte-toi.' }, 401);
       return await newYear(env.DB, me, false);
@@ -165,6 +167,7 @@ export async function extra(req, env, core) {
     }
     if (p === '/api/x/terr' && req.method === 'GET') {
       const me = await who(req, core); if (!me) return json({ error: 'Connecte-toi.' }, 401);
+      await touch(env.DB, me.uid);
       return await terrGet(env.DB, me);
     }
     // aéroports et ports du pays, utilisables par ses citoyens
@@ -206,7 +209,7 @@ export async function extra(req, env, core) {
       return json({ list: q.results || [], cash: c ? c.amt : 0, n: c ? c.n : 0 });
     }
     if (req.method !== 'POST') return json({ error: 'Introuvable' }, 404);
-    if (!['/api/x/comvote', '/api/x/reply', '/api/x/bio', '/api/x/biodel', '/api/x/paperprice', '/api/x/papersub', '/api/x/papercash', '/api/x/paperlogo', '/api/x/logomod', '/api/x/missnew', '/api/x/missgive', '/api/x/missend', '/api/x/missbox', '/api/x/grade', '/api/x/artedit', '/api/x/pat', '/api/x/mute', '/api/x/an', ...TERR].includes(p)) return json({ error: 'Introuvable' }, 404);
+    if (!['/api/x/comvote', '/api/x/reply', '/api/x/bio', '/api/x/biodel', '/api/x/paperprice', '/api/x/papersub', '/api/x/papercash', '/api/x/paperlogo', '/api/x/logomod', '/api/x/missnew', '/api/x/missgive', '/api/x/missend', '/api/x/missbox', '/api/x/grade', '/api/x/artedit', '/api/x/pat', '/api/x/mute', '/api/x/an', '/api/x/biorep', '/api/x/biorepok', ...TERR].includes(p)) return json({ error: 'Introuvable' }, 404);
     const raw = await req.text(); if (raw.length > (p === '/api/x/paperlogo' ? LOGO_MAX + 200 : p === '/api/x/artedit' ? 9000 : 2000)) return json({ error: 'Trop long.' }, 413);
     let b; try { b = JSON.parse(raw); } catch (e) { b = null; }
     if (!b || typeof b !== 'object') return json({ error: 'Demande invalide.' }, 400);
@@ -215,6 +218,7 @@ export async function extra(req, env, core) {
     if (!u || u.banned) return json({ error: 'Action impossible.' }, 403);
     await tables(env.DB);
 
+    if (p === '/api/x/biorep' || p === '/api/x/biorepok') return await bioReport(env.DB, me, p, b);
     if (p === '/api/x/an') return await newYear(env.DB, me, true);
     if (p === '/api/x/mute') return await mutePost(req, env, core, me, b);
     if (TERR.includes(p)) return await terrPost(env.DB, me, p, b);
@@ -360,7 +364,7 @@ export async function extra(req, env, core) {
     }
     // modération : effacer une bio
     if (!me.mod) return json({ error: 'Réservé à la modération.' }, 403);
-    await env.DB.prepare("UPDATE pbios SET bio='' WHERE uid=?").bind(String(b.uid || '')).run();
+    await env.DB.prepare("UPDATE pbios SET bio='' WHERE uid=?").bind(String(b.uid || '')).run(); await env.DB.prepare('DELETE FROM pbrep WHERE uid=?').bind(String(b.uid || '')).run().catch(() => {});
     return json({ ok: true });
   } catch (e) { return json({ error: 'Erreur du serveur.' }, 500); }
 }
