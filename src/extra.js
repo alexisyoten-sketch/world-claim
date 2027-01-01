@@ -3,6 +3,7 @@
 import { adminGet, bioReport, touch } from './admin.js';
 import { chatPost, chatGet, chatReset, muteGet, mutePost } from './mod.js';
 import { TERR, terrGet, terrPost } from './terr.js';
+import { DIP, dipGet, dipPost } from './dip.js';
 const json = (d, s = 200) => new Response(JSON.stringify(d), { status: s, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
 const BIO_MAX = 160, BIO_WAIT = 4000, DAY = 86400000;
 const LOGO = /^data:image\/(jpeg|png|webp);base64,([A-Za-z0-9+/]+=*)$/, LOGO_MAX = 40000;
@@ -39,6 +40,7 @@ function tables(db) {
     await db.prepare('CREATE TABLE IF NOT EXISTS pmbox (uid TEXT, k TEXT, amt INTEGER, PRIMARY KEY (uid, k))').run();
     await db.prepare('CREATE TABLE IF NOT EXISTS pedit (aid INTEGER PRIMARY KEY, t INTEGER)').run();
     await db.prepare('CREATE TABLE IF NOT EXISTS ppat (uid TEXT PRIMARY KEY, pat TEXT)').run();
+    await db.prepare('CREATE TABLE IF NOT EXISTS ppat2 (uid TEXT PRIMARY KEY, c TEXT)').run();
     await db.prepare('CREATE TABLE IF NOT EXISTS pcap (uid TEXT PRIMARY KEY, z INTEGER)').run();
     await db.prepare('CREATE TABLE IF NOT EXISTS pgrade (uid TEXT PRIMARY KEY, pts INTEGER)').run();
   })().catch(e => { ready = null; throw e; });
@@ -179,6 +181,10 @@ export async function extra(req, env, core) {
       await touch(env.DB, me.uid);
       return await terrGet(env.DB, me);
     }
+    if (p === '/api/x/dip' && req.method === 'GET') {
+      const me = await who(req, core); if (!me) return json({ error: 'Connecte-toi.' }, 401);
+      return await dipGet(env.DB, me, url);
+    }
     // aéroports et ports du pays, utilisables par ses citoyens
     if (p === '/api/x/natb' && req.method === 'GET') {
       const me = await who(req, core); if (!me) return json({ error: 'Connecte-toi.' }, 401);
@@ -197,7 +203,8 @@ export async function extra(req, env, core) {
       for (const x of (await env.DB.prepare("SELECT uid, pat FROM ppat WHERE pat<>'' LIMIT 2000").all()).results || []) o[x.uid] = x.pat;
       const caps = {}; // capitales encore tenues par leur pays
       for (const x of (await env.DB.prepare('SELECT c.uid, c.z FROM pcap c JOIN zones z ON z.z=c.z AND z.uid=c.uid LIMIT 2000').all()).results || []) caps[x.uid] = x.z;
-      return json({ pats: o, caps });
+      const cols = {}; for (const x of (await env.DB.prepare("SELECT uid, c FROM ppat2 WHERE c<>'' LIMIT 2000").all()).results || []) cols[x.uid] = x.c;
+      return json({ pats: o, caps, cols });
     }
     if (p === '/api/x/miss' && req.method === 'GET') {
       const me = await who(req, core); if (!me) return json({ error: 'Connecte-toi.' }, 401);
@@ -220,7 +227,7 @@ export async function extra(req, env, core) {
       return json({ list: q.results || [], cash: c ? c.amt : 0, n: c ? c.n : 0 });
     }
     if (req.method !== 'POST') return json({ error: 'Introuvable' }, 404);
-    if (!['/api/x/comvote', '/api/x/reply', '/api/x/bio', '/api/x/biodel', '/api/x/paperprice', '/api/x/papersub', '/api/x/papercash', '/api/x/paperlogo', '/api/x/logomod', '/api/x/missnew', '/api/x/missgive', '/api/x/missend', '/api/x/missbox', '/api/x/grade', '/api/x/artedit', '/api/x/pat', '/api/x/cap', '/api/x/mute', '/api/x/chatreset', '/api/x/an', '/api/x/biorep', '/api/x/biorepok', ...TERR].includes(p)) return json({ error: 'Introuvable' }, 404);
+    if (!['/api/x/comvote', '/api/x/reply', '/api/x/bio', '/api/x/biodel', '/api/x/paperprice', '/api/x/papersub', '/api/x/papercash', '/api/x/paperlogo', '/api/x/logomod', '/api/x/missnew', '/api/x/missgive', '/api/x/missend', '/api/x/missbox', '/api/x/grade', '/api/x/artedit', '/api/x/pat', '/api/x/cap', '/api/x/mute', '/api/x/chatreset', '/api/x/an', '/api/x/biorep', '/api/x/biorepok', ...TERR, ...DIP].includes(p)) return json({ error: 'Introuvable' }, 404);
     const raw = await req.text(); if (raw.length > (p === '/api/x/paperlogo' ? LOGO_MAX + 200 : p === '/api/x/artedit' ? 9000 : 2000)) return json({ error: 'Trop long.' }, 413);
     let b; try { b = JSON.parse(raw); } catch (e) { b = null; }
     if (!b || typeof b !== 'object') return json({ error: 'Demande invalide.' }, 400);
@@ -233,6 +240,7 @@ export async function extra(req, env, core) {
     if (p === '/api/x/an') return await newYear(env.DB, me, true);
     if (p === '/api/x/chatreset') return await chatReset(req, env, core, me);
     if (p === '/api/x/mute') return await mutePost(req, env, core, me, b);
+    if (DIP.includes(p)) return await dipPost(env.DB, me, p, b);
     if (TERR.includes(p)) return await terrPost(env.DB, me, p, b);
     if (p === '/api/x/missnew') {
       const n = Number(b.n), pay = Number(b.pay), now = Date.now();
@@ -279,6 +287,7 @@ export async function extra(req, env, core) {
     }
     if (p === '/api/x/pat') {
       const v = String(b.pat || ''); if (v && !PATS.includes(v)) return json({ error: 'Motif inconnu.' }, 400);
+      if (b.c2 != null) { const c = String(b.c2); if (c && !/^#[0-9a-f]{6}$/i.test(c)) return json({ error: 'Couleur inconnue.' }, 400); await env.DB.prepare('INSERT INTO ppat2 (uid,c) VALUES (?1,?2) ON CONFLICT(uid) DO UPDATE SET c=?2').bind(me.uid, c).run(); }
       await env.DB.prepare('INSERT INTO ppat (uid,pat) VALUES (?,?) ON CONFLICT(uid) DO UPDATE SET pat=excluded.pat').bind(me.uid, v).run();
       return json({ ok: true });
     }

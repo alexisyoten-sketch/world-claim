@@ -44,6 +44,14 @@ async function strike(db, uid, k) {
   return muteOf(db, uid);
 }
 
+// groupes privés : mêmes règles de respect que le chat (muet, menaces, messages trop rapides)
+export async function groupCheck(db, me, txt, recent) {
+  await tables(db); const m = await muteOf(db, me.uid); if (m) return { error: muted(m) }; if (me.mod) return {};
+  const no = async (k, e) => { const x = await strike(db, me.uid, k); return { error: x ? muted(x) : json({ error: e }, 400) }; };
+  if (HATE.test(norm(txt))) return no('insulte', 'Message refusé : reste correct avec les autres.');
+  return recent >= 4 ? no('spam', 'Tu écris trop vite. Attends un peu.') : {};
+}
+
 export async function chatPost(req, env, core, who) {
   const raw = await req.text(); let b = null; try { b = JSON.parse(raw); } catch (e) {}
   const pass = body => { const h = new Headers(req.headers); h.delete('content-length'); return core(new Request(req.url, { method: 'POST', headers: h, body })); };

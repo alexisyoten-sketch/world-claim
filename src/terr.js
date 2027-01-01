@@ -5,7 +5,7 @@ const HOUR = 3600000, AUC = 24 * HOUR, OFF = 72 * HOUR, MIN = 1000, MAX = 1e9, O
 export const TERR = ['/api/x/terrsell', '/api/x/terrstop', '/api/x/terrbuy', '/api/x/terrbid', '/api/x/terroffer', '/api/x/terrans', '/api/x/terrback', '/api/x/terrbox'];
 
 let ready = null;
-function tables(db) {
+export function tables(db) {
   if (!ready) ready = (async () => {
     // st : 0 en vente, 1 vendu, 2 arrêté
     await db.prepare('CREATE TABLE IF NOT EXISTS psale (id INTEGER PRIMARY KEY AUTOINCREMENT, z INTEGER, uid TEXT, mode TEXT, price INTEGER, fin INTEGER, top INTEGER DEFAULT 0, topuid TEXT, n INTEGER DEFAULT 0, st INTEGER DEFAULT 0, t INTEGER)').run();
@@ -18,17 +18,17 @@ function tables(db) {
   })().catch(e => { ready = null; throw e; });
   return ready;
 }
-const did = w => !!(w.meta && w.meta.changes);
-const all = async q => (await q.all()).results || [];
+export const did = w => !!(w.meta && w.meta.changes);
+export const all = async q => (await q.all()).results || [];
 // boîte : vente (argent), sol (soldats rentrés), achat (région reçue), et les remboursements enc / ref / fin / ann
-const box = (db, uid, k, amt, z) => db.prepare('INSERT INTO ptbox (uid,k,amt,z,t) VALUES (?,?,?,?,?)').bind(uid, k, amt, z, Date.now()).run();
+export const box = (db, uid, k, amt, z) => db.prepare('INSERT INTO ptbox (uid,k,amt,z,t) VALUES (?,?,?,?,?)').bind(uid, k, amt, z, Date.now()).run();
 
-async function chief(db, uid) { // seul le chef d'un pays peut acheter ou vendre
+export async function chief(db, uid) { // seul le chef d'un pays peut acheter ou vendre
   if (await db.prepare('SELECT uid FROM members WHERE uid=?').bind(uid).first()) return false;
   const p = await db.prepare('SELECT fac FROM players WHERE uid=?').bind(uid).first(); return !!(p && p.fac);
 }
 // région en guerre ou attaquée : on ne vend pas pour échapper à un combat
-async function busy(db, z) {
+export async function busy(db, z) {
   const now = Date.now();
   if (await db.prepare('SELECT id FROM wardecl WHERE z=? AND (opened IS NULL OR until>?)').bind(z, now).first()) return true;
   for (const x of await all(db.prepare('SELECT data FROM sbattles WHERE until>?').bind(now))) { try { if (JSON.parse(x.data).some(b => b.z === z && b.r1 > now)) return true; } catch (e) {} }
@@ -36,12 +36,12 @@ async function busy(db, z) {
   return false;
 }
 // raison qui empêche définitivement de céder la région
-async function noSell(db, uid, z) {
+export async function noSell(db, uid, z) {
   const r = await db.prepare('SELECT uid FROM zones WHERE z=?').bind(z).first();
   if (!r || String(r.uid) !== uid) return 'Cette région n’est pas à toi.';
-  if (!await chief(db, uid)) return 'Seul le chef du pays peut vendre une région.';
+  if (!await chief(db, uid)) return 'Seul le chef du pays peut céder une région.';
   const p = await db.prepare('SELECT home FROM players WHERE uid=?').bind(uid).first();
-  if (p && p.home === z) return 'Tu ne peux pas vendre ta ville principale.';
+  if (p && p.home === z) return 'Tu ne peux pas céder ta ville principale.';
   if ((await db.prepare('SELECT COUNT(*) c FROM zones WHERE uid=?').bind(uid).first()).c < 2) return 'C’est ta seule région.';
   if (await db.prepare('SELECT z FROM annex WHERE z=?').bind(z).first().catch(() => null)) return 'Cette région a été apportée par un citoyen : elle est à lui.';
   return '';
@@ -54,9 +54,13 @@ async function hand(db, z, from, to, amt) {
   await db.prepare("UPDATE world_meta SET v=v+1 WHERE k='v'").run();
   await box(db, from, 'vente', amt, z); if (r.g > 0) await box(db, from, 'sol', r.g, z); await box(db, to, 'achat', amt, z);
   await db.prepare('DELETE FROM govs WHERE z=?').bind(z).run().catch(() => {});
+  await closeSale(db, z);
+  return true;
+}
+// la région est partie : sa vente s'arrête et les offres sont rendues
+export async function closeSale(db, z) {
   await db.prepare('UPDATE psale SET st=2 WHERE z=? AND st=0').bind(z).run();
   for (const o of await all(db.prepare('SELECT * FROM poffer WHERE z=? AND st=0').bind(z))) await back(db, o, 'fin');
-  return true;
 }
 const back = async (db, o, k) => { if (!did(await db.prepare('UPDATE poffer SET st=2 WHERE id=? AND st=0').bind(o.id).run())) return false; await box(db, o.uid, k, o.amt, o.z); return true; };
 async function stop(db, s) { if (!did(await db.prepare('UPDATE psale SET st=2 WHERE id=? AND st=0 AND top=?').bind(s.id, s.top | 0).run())) return false; if (s.topuid) await box(db, s.topuid, 'ann', s.top, s.z); return true; }
